@@ -1,0 +1,19 @@
+{
+  "description": "A 5xx from the gateway when the engine failed before the first token.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "outcome": "error",
+    "http_status": 502,
+    "error_type": "upstream_error",
+    "finish_reason": null,
+    "ttft_first_s": null,
+    "ttft_reasoning_s": null,
+    "ttft_visible_s": null,
+    "e2e_s": null,
+    "client_tokens": 0,
+    "n_chunks": 0,
+    "saw_done": false,
+    "usage_missing": true
+  }
+}

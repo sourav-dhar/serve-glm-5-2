@@ -1,0 +1,20 @@
+{
+  "description": "Same bytes, but 8 tokens were requested: the cap fired early (context limit).",
+  "synthetic": true,
+  "params": {
+    "expect_length_stop": true,
+    "requested_max_tokens": 8
+  },
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": true,
+    "continuous_usage": false,
+    "outcome": "length_truncated",
+    "finish_reason": "length",
+    "client_tokens": 3,
+    "usage_completion_tokens": 3,
+    "n_chunks": 6
+  }
+}

@@ -8,6 +8,8 @@ is exercised, not mocked away.
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -20,7 +22,7 @@ from gateway.retries import RetryPolicy
 
 
 def _config(**overrides) -> Config:
-    base = dict(
+    base: dict[str, Any] = dict(
         api_keys={"sk-test": "tester"},
         primary_pool="http://engine:8000",
         max_inflight=64,

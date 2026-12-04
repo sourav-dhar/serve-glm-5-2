@@ -1,0 +1,23 @@
+{
+  "description": "A frame with \"error\": null is not an error; the stream scores ok.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": true,
+    "continuous_usage": false,
+    "outcome": "ok",
+    "finish_reason": "stop",
+    "ttft_first_s": 0.03,
+    "ttft_visible_s": 0.03,
+    "e2e_s": 0.04,
+    "client_tokens": 2,
+    "visible_tokens": 2,
+    "usage_completion_tokens": 2,
+    "token_discrepancy": 0,
+    "usage_missing": false,
+    "n_chunks": 6
+  }
+}

@@ -69,7 +69,7 @@ serve-glm-5-2/
 │   └── config.py                     Timeouts, pool URLs, limits; all overridable by env
 │
 ├── harness/                          The load-test harness: measures an endpoint, never invents a value
-│   ├── protocol.py                   SSE state machine and outcome taxonomy (new, WP-04)
+│   ├── protocol.py                   SSE state machine and outcome taxonomy; `python -m harness.protocol --replay` scores a saved stream (new, WP-04)
 │   ├── metrics.py                    Percentiles, goodput and the concurrency ceiling (pure arithmetic)
 │   ├── slo.py                        Loads loadtest/slo.yaml
 │   ├── load_client.py                Async streaming client with per-request timing
@@ -135,6 +135,7 @@ serve-glm-5-2/
 │       └── generated/                Charts rendered from run manifests; PNGs are git-ignored and rebuilt by command
 │
 └── tests/
+    ├── sse_fixtures.py               Loader for tests/fixtures/sse/synthetic/ (hand-built, WP-04) and sse/real/ (engine captures stamped with the image digest, WP-09)
     ├── fixtures/                     Test data: SSE transcripts, real-engine ones in sse/real/ stamped with the image digest (created in WP-03 with the AST hashes; SSE transcripts: WP-04 synthetic, WP-09 real)
     ├── test_gateway.py               Auth rejects bad keys; 429 shape; SSE frames well-formed; fallback path taken
     ├── test_shed.py                  Over threshold, admission control sheds with 429 rather than queueing forever

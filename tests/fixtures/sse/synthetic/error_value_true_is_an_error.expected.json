@@ -1,0 +1,17 @@
+{
+  "description": "A frame with \"error\": true is an error, as the gateway treats it; no type, so the generic error.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": "error",
+    "n_malformed_frames": 0,
+    "saw_done": false,
+    "continuous_usage": false,
+    "outcome": "error",
+    "ttft_first_s": 0.02,
+    "e2e_s": 0.02,
+    "client_tokens": 1,
+    "n_chunks": 3
+  }
+}

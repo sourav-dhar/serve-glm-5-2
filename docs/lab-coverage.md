@@ -86,7 +86,7 @@ At the end of every WP session, in the same PR: set the status of each row the W
 |---|---|---|---|---|
 | L-32 | First workload uses tokenizer-verified 512-token inputs. | 05 | Done | todo |
 | L-33 | First workload uses a 256-token generation budget. | 05 | Done | todo |
-| L-34 | Record actual generated lengths, reasoning settings, stop reasons and truncation per request. | 04, 05, 06 | Done; the reasoning-setting part is split between `enable_thinking` on the proxy and `reasoning_effort` on GLM-5.3 (Gap 12) | todo |
+| L-34 | Record actual generated lengths, reasoning settings, stop reasons and truncation per request. | 04, 05, 06 | Done; the reasoning-setting part is split between `enable_thinking` on the proxy and `reasoning_effort` on GLM-5.3 (Gap 12) | in-progress |
 | L-35 | For a fixed-length throughput trial, enforce and verify the length in both arms. | 05 | Done | todo |
 | L-36 | For task-quality evaluation, allow natural completion. | 10 | Done | todo |
 | L-37 | Start with distinct prompts and record prefix-cache state. | 05, 06 | Done | todo |
@@ -96,35 +96,35 @@ At the end of every WP session, in the same PR: set the status of each row the W
 
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
-| L-39 | Score TTFT at the first generated token. | 04 | Done | todo |
-| L-40 | Track TTFT at first reasoning token and first visible answer token separately where applicable. | 04 | Done | todo |
-| L-41 | Preserve role frames, terminal signals, usage and upstream error events in protocol fixtures. | 04, 09 | Done | todo |
-| L-42 | Label time between SSE chunks as inter-chunk latency, not inter-token latency. | 04 | Done | todo |
-| L-43 | Use token-level engine instrumentation for true inter-token latency, or label the approximation. | 04, 14 | Done | todo |
-| L-44 | Take token counts from final engine usage and reconcile against client records, including reasoning tokens. | 04 | Done; which tokens count, reasoning or visible, is a decision (Gap 14) | todo |
+| L-39 | Score TTFT at the first generated token. | 04 | Done | done |
+| L-40 | Track TTFT at first reasoning token and first visible answer token separately where applicable. | 04 | Done | done |
+| L-41 | Preserve role frames, terminal signals, usage and upstream error events in protocol fixtures. | 04, 09 | Done | in-progress |
+| L-42 | Label time between SSE chunks as inter-chunk latency, not inter-token latency. | 04 | Done | done |
+| L-43 | Use token-level engine instrumentation for true inter-token latency, or label the approximation. | 04, 14 | Done | in-progress |
+| L-44 | Take token counts from final engine usage and reconcile against client records, including reasoning tokens. | 04 | Done; which tokens count, reasoning or visible, is a decision (Gap 14) | done |
 
 ### Measurement contract: SLO and accounting
 
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
-| L-45 | Pass target: p95 TTFT at or below 2 s (provisional, short workload). | 03, 04 | Done | in-progress |
-| L-46 | Pass target: p99 end-to-end latency at or below 20 s (provisional, short workload). | 03, 04 | Done | in-progress |
-| L-47 | Pass target: valid completions / offered requests at or above 99%. | 03, 04 | Done | in-progress |
-| L-48 | Pass target: good requests / offered requests at or above 95%. | 03, 04 | Done | in-progress |
-| L-49 | A good request completes correctly within both latency bounds. | 04 | Done | todo |
-| L-50 | Count 429s in the offered denominator. | 03, 04 | Done | in-progress |
-| L-51 | Report shed, errored, timed-out and truncated requests separately, plus success among admitted requests. | 04 | Done | todo |
-| L-52 | Use unrounded values for pass/fail decisions. | 04 | Done | todo |
-| L-53 | The first failing full-SLO load bounds the contiguous sustainable range. | 04 | Done | todo |
+| L-45 | Pass target: p95 TTFT at or below 2 s (provisional, short workload). | 03, 04 | Done | done |
+| L-46 | Pass target: p99 end-to-end latency at or below 20 s (provisional, short workload). | 03, 04 | Done | done |
+| L-47 | Pass target: valid completions / offered requests at or above 99%. | 03, 04 | Done | done |
+| L-48 | Pass target: good requests / offered requests at or above 95%. | 03, 04 | Done | done |
+| L-49 | A good request completes correctly within both latency bounds. | 04 | Done | done |
+| L-50 | Count 429s in the offered denominator. | 03, 04 | Done | done |
+| L-51 | Report shed, errored, timed-out and truncated requests separately, plus success among admitted requests. | 04 | Done | done |
+| L-52 | Use unrounded values for pass/fail decisions. | 04 | Done | done |
+| L-53 | The first failing full-SLO load bounds the contiguous sustainable range. | 04 | Done | done |
 
 ### Measurement contract: cost
 
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
-| L-54 | Useful tokens/s is generated tokens from good requests divided by measured wall time. | 04 | Done | todo |
-| L-55 | Cost per million = attributed dollars x 1,000,000 / useful tokens. | 04, 07 | Done | todo |
+| L-54 | Useful tokens/s is generated tokens from good requests divided by measured wall time. | 04 | Done | done |
+| L-55 | Cost per million = attributed dollars x 1,000,000 / useful tokens. | 04, 07 | Done | in-progress |
 | L-56 | Report warm steady-state cost and total billed experiment cost including startup and idle time. | 07, 11 | Done | todo |
-| L-57 | Zero useful tokens yields no finite cost. | 04 | Done | todo |
+| L-57 | Zero useful tokens yields no finite cost. | 04 | Done | done |
 | L-58 | Persist the input/output token mix for any hosted-price comparison. | 03, 07 | Done | in-progress |
 
 ### Measurement contract: load shapes
@@ -205,21 +205,21 @@ At the end of every WP session, in the same PR: set the status of each row the W
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
 | L-102 | Issue 'Establish study design': plan reviewed, first workload and budget gates agreed, every comparison has a matched control. | 03 | Done | done |
-| L-103 | Issue 'Define streaming correctness and full-SLO accounting': CI passes fixtures for role-only, reasoning-only, grouped deltas, terminal usage, truncated streams and 429s. | 04 | Done | todo |
-| L-104 | Same issue: a synthetic level with 96% goodput and a failed p99 must fail the full-SLO ceiling. | 04 | Done | todo |
+| L-103 | Issue 'Define streaming correctness and full-SLO accounting': CI passes fixtures for role-only, reasoning-only, grouped deltas, terminal usage, truncated streams and 429s. | 04 | Done | done |
+| L-104 | Same issue: a synthetic level with 96% goodput and a failed p99 must fail the full-SLO ceiling. | 04 | Done | done |
 | L-105 | Issue 'Bring up the Modal FP8 baseline': reproducible manifest, cached checkpoint, one valid streamed decode, peak memory, shutdown, and billed warm/cold duration. | 08, 09, 25 | Done | todo |
 | L-106 | Issue 'Establish the capacity curve': release raw measurements plus a one-command figure. | 11, 14 | Done | todo |
 | L-107 | Same issue: independently reproduce a point near the knee and report uncertainty. | 14 | Done | todo |
 | L-108 | Issue 'Evaluate MTP, scheduling, cache and precision': one study per PR with hypothesis, control, cost, quality check and decision, even when the optimization loses. | 15, 18, 19, 20, 21, 22 | Proxy: done; GLM-scale: parked | todo |
 | L-109 | Issue 'Add gateway overload behavior and publish findings': demonstrate recovery on a fixed trace. | 13, 16 | Done on proxy; GLM parked | todo |
 | L-110 | Same issue: publish a table mapping each final serving choice to its experiment and operating range. | 32 | Done | todo |
-| L-111 | Start implementation with the streaming and SLO issue, so fixtures catch false wins before the first billable benchmark. | 04 | Done (order checked, not a deviation; Gap 4) | todo |
+| L-111 | Start implementation with the streaming and SLO issue, so fixtures catch false wins before the first billable benchmark. | 04 | Done (order checked, not a deviation; Gap 4) | done |
 
 ### Public example
 
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
-| L-112 | The public README keeps a runnable stdlib metric example (96% good, p99 22 s, fails) consistent with the real metric code. | 04, 26 | Done | todo |
+| L-112 | The public README keeps a runnable stdlib metric example (96% good, p99 22 s, fails) consistent with the real metric code. | 04, 26 | Done | in-progress |
 
 ## Part 2: starter-code defects (D-)
 
@@ -228,21 +228,21 @@ Source: the findings in the 'Starting point' table of `docs/research-plan.md`, s
 | ID | Defect | WP(s) | Status |
 |---|---|---|---|
 | D-01 | Gateway admission and rate-limit state live in one process; cancellation, truncated streams and slot release are not yet inspected. | 13 | todo |
-| D-02 | Gateway relay does not record a stream that closes without [DONE] as truncated (gateway/app.py:189-210). | 04 | todo |
-| D-03 | httpx connection-pool limits are too low in the gateway (gateway/app.py:60) and the load client (harness/load_client.py:163). | 04 | todo |
-| D-04 | PoolTimeout is treated as an upstream failure by the fallback logic (gateway/fallback.py:74). | 04 | todo |
+| D-02 | Gateway relay does not record a stream that closes without [DONE] as truncated (gateway/app.py:189-210). | 04 | done |
+| D-03 | httpx connection-pool limits are too low in the gateway (gateway/app.py:60) and the load client (harness/load_client.py:163). | 04 | done |
+| D-04 | PoolTimeout is treated as an upstream failure by the fallback logic (gateway/fallback.py:74). | 04 | done |
 | D-05 | Client disconnects are not verified to propagate to the engine and release the slot. | 09, 13 | todo |
 | D-06 | Engine launcher defaults to the base model ID and requests FP8 quantization instead of selecting the native-FP8 checkpoint explicitly. | 08 | todo |
 | D-07 | Engine launcher always enables three draft tokens; MTP has no switch. | 08 | todo |
 | D-08 | Effective engine configuration and one successful decode are not recorded. | 08, 09 | todo |
-| D-09 | Load client scores a truncated stream as success (harness/load_client.py:122-135). | 04 | todo |
+| D-09 | Load client scores a truncated stream as success (harness/load_client.py:122-135). | 04 | done |
 | D-10 | Spike test triples concurrency (closed loop) instead of arrival rate, so traffic slows itself when the service saturates. | 06 | todo |
 | D-11 | Closed-loop concurrency and open-loop arrival rate are mixed in the sweep scripts; they must be separate axes. | 06, 14 | todo |
-| D-12 | find_ceiling() ignores p99 (harness/metrics.py:129-170), so a level with a failed p99 can pass. | 04 | todo |
-| D-13 | Timeouts are excluded from the percentile population (harness/metrics.py:82-83); they must count as censored at the timeout value. | 04 | todo |
-| D-14 | The ceiling and cost scripts select operating points by different rules; outputs do not name which one they report (analysis/cost_per_goodput.py:41-51). | 04 | todo |
+| D-12 | find_ceiling() ignores p99 (harness/metrics.py:129-170), so a level with a failed p99 can pass. | 04 | done |
+| D-13 | Timeouts are excluded from the percentile population (harness/metrics.py:82-83); they must count as censored at the timeout value. | 04 | done |
+| D-14 | The ceiling and cost scripts select operating points by different rules; outputs do not name which one they report (analysis/cost_per_goodput.py:41-51). | 04 | done |
 | D-15 | Hosted-price inputs are hard-coded (analysis/cost_per_goodput.py:37-38) and the input/output mix is not persisted. | 03, 07 | in-progress |
-| D-16 | 429 handling wording in loadtest/slo.yaml and the harness/metrics.py docstring does not match the 429-in-denominator rule. | 03, 04 | in-progress |
+| D-16 | 429 handling wording in loadtest/slo.yaml and the harness/metrics.py docstring does not match the 429-in-denominator rule. | 03, 04 | done |
 | D-17 | Ray Serve config references a glm_serve:build_app entry point that is absent from the snapshot (deploy/ray-serve/serve_config.yaml). | 13 | todo |
 | D-18 | Kubernetes, KEDA/HPA, KServe, Ray and Envoy manifests are not validated, so they remain reference designs only. | 02, 13, 27 | in-progress |
 | D-19 | Prometheus scrape configuration has no rule_files declaration, so alert rules are never loaded. | 13 | todo |
@@ -252,9 +252,9 @@ Source: the findings in the 'Starting point' table of `docs/research-plan.md`, s
 | D-23 | Docs, website and portfolio claims are not linked to a raw experiment and commit. | 03, 26, 29 | in-progress |
 | D-24 | Every prompt is built from the same repeated filler sentence (harness/load_client.py:32-49), so prefix-cache results are confounded (every request shares one prefix) and there is no distinct-prompt control. | 05, 19 | todo |
 | D-25 | Prompt length is approximated at 0.75 words per token (harness/load_client.py:45), not verified with the model's tokenizer and chat template. | 05 | todo |
-| D-26 | Values are rounded before the pass/fail check (harness/metrics.py:100-101 feed _slo_met at lines 118-126), so 0.9499 can pass as 0.95. | 04 | todo |
-| D-27 | Output tokens are counted as one per SSE delta (harness/load_client.py:115), which is wrong when one chunk carries several tokens (MTP). | 04 | todo |
-| D-28 | The gateway success-rate alert leaves truncated and 429 outcomes out of its denominator (observability/alerts.yaml:30 counts only `ok\|error`). | 04, 13 | todo |
+| D-26 | Values are rounded before the pass/fail check (harness/metrics.py:100-101 feed _slo_met at lines 118-126), so 0.9499 can pass as 0.95. | 04 | done |
+| D-27 | Output tokens are counted as one per SSE delta (harness/load_client.py:115), which is wrong when one chunk carries several tokens (MTP). | 04 | done |
+| D-28 | The gateway success-rate alert leaves truncated and 429 outcomes out of its denominator (observability/alerts.yaml:30 counts only `ok\|error`). | 04, 13 | done |
 
 ## Part 3: planned work beyond the private plan (X-)
 
@@ -295,7 +295,7 @@ Decision issues are tracked on GitHub; `#50`, `#51`, `#52` and `#60` to `#64` ar
 
 | Part | Rows | todo | in-progress | done | proxy-done | parked | blocked |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| L (private plan) | 112 | 93 | 13 | 6 | 0 | 0 | 0 |
-| D (starter defects) | 28 | 22 | 6 | 0 | 0 | 0 | 0 |
+| L (private plan) | 112 | 75 | 13 | 24 | 0 | 0 | 0 |
+| D (starter defects) | 28 | 12 | 5 | 11 | 0 | 0 | 0 |
 | X (beyond plan) | 5 | 5 | 0 | 0 | 0 | 0 | 0 |
-| Total | 145 | 120 | 19 | 6 | 0 | 0 | 0 |
+| Total | 145 | 92 | 18 | 35 | 0 | 0 | 0 |

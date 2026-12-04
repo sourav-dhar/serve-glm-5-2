@@ -43,3 +43,6 @@ docs/media/generated/*.png
 
 # Private, machine-local Claude instructions - never publish
 CLAUDE.local.md
+
+# mutmut working directory
+mutants/

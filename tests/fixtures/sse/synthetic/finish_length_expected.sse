@@ -1,0 +1,14 @@
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[{"index":0,"delta":{"reasoning_content":"a"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[{"index":0,"delta":{"reasoning_content":"b"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[{"index":0,"delta":{"reasoning_content":"c"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}
+
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13,"completion_tokens_details":{"reasoning_tokens":3}}}
+
+data: [DONE]
+

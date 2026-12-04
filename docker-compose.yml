@@ -7,7 +7,11 @@
 # to that engine's URL and drop the mock-engine service.
 #
 # Bring it up:  docker compose up --build
-# Drive it:     TARGET_BASE_URL=http://localhost:8080/v1 TARGET_API_KEY=sk-local make loadtest
+# Drive it:     TARGET_BASE_URL=http://localhost:8080/v1 TARGET_API_KEY=sk-local \
+#                 make loadtest LOADTEST_FLAGS=--expect-length-stop
+#               The mock always stops at the token cap, so the flag tells the harness that
+#               finish_reason=length is the intended finish. Without it every request is scored
+#               length_truncated and the level fails, which is the correct verdict for a real engine.
 
 services:
   mock-engine:

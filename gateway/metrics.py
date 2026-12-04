@@ -42,7 +42,27 @@ E2E = Histogram(
 REQUESTS = Counter(
     "gateway_requests_total",
     "Requests received, by outcome.",
-    labelnames=("identity", "outcome"),  # outcome: ok | shed | rate_limited | error | unauthorized
+    # outcome: ok | truncated | shed | rate_limited | error | pool_timeout | unauthorized
+    #   ok            stream completed with [DONE], no in-stream error frame and a clean
+    #                 choice-0 finish_reason (stop, length, tool_calls, function_call), or
+    #                 a unary 200. `length` is ok here on purpose: the gateway cannot know
+    #                 whether the client expected a length stop; the harness decides that.
+    #                 Likewise `[DONE]` with no finish_reason at all is ok here (the harness
+    #                 scores that stream upstream_truncated). The gateway's line cap is
+    #                 64 KiB, the harness parser's 1 MiB: a larger error frame is judged by
+    #                 the harness only.
+    #   truncated     a committed stream that did not complete cleanly: it ended without
+    #                 [DONE], was cut mid-flight (including any transport error), carried an
+    #                 in-stream error frame, or finished with a non-clean finish_reason
+    #                 such as abort or content_filter
+    #   shed          admission control refused (429 service_overloaded)
+    #   rate_limited  per-identity quota refused (429 rate_limit_exceeded)
+    #   error         failed before any byte was streamed or before a unary response could
+    #                 be built (502 upstream_error, 400 bad body, 500 internal_error)
+    #   pool_timeout  the gateway's own httpx pool was exhausted (503 gateway_saturated)
+    #   unauthorized  bad or missing API key (401)
+    # A client disconnect records nothing: the client left, the service did not fail.
+    labelnames=("identity", "outcome"),
 )
 
 FALLBACKS = Counter(

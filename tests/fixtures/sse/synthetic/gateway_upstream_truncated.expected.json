@@ -1,0 +1,17 @@
+{
+  "description": "The gateway's own frame (same text as gateway/app.py) when the engine stream ends early.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": "upstream_truncated",
+    "n_malformed_frames": 0,
+    "saw_done": false,
+    "continuous_usage": false,
+    "outcome": "upstream_truncated",
+    "ttft_first_s": 0.02,
+    "e2e_s": 0.02,
+    "client_tokens": 1,
+    "n_chunks": 3
+  }
+}

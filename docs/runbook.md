@@ -29,6 +29,36 @@ engines can serve within the SLO.
 4. Do not raise `GATEWAY_MAX_INFLIGHT` to "accept more". That trades shedding for a
    latency cascade. The ceiling is a property of the hardware, not the gateway.
 
+## The success-rate alert fires
+
+**You see:** `SuccessRateBelowSLO`. Success rate is `ok` over every outcome except
+`unauthorized` and `rate_limited`, so shed (429), `truncated`, `pool_timeout` (503
+`gateway_saturated`) and `error` all count against it. Sustained shedding pages by
+design: it is an SLO miss, not a healthy hold-the-line.
+The alert only judges a ratio when the offered rate is above 0.1 requests per second;
+an idle or near-idle gateway stays quiet. A total outage still pages even if no `ok`
+request has ever been counted since the gateway started: the numerator falls back to 0
+(`or vector(0)`), so the ratio is 0 rather than empty.
+
+**Do:** open the "Success rate, outcomes, and fallbacks" panel and see which outcome
+is climbing.
+- `shed` is the concurrency-ceiling case above.
+- `truncated` means a committed stream did not complete cleanly: it ended without
+  `[DONE]`, was cut mid-flight, carried an in-stream `error` frame, or finished with a
+  non-clean `finish_reason` such as `abort` or `content_filter`. (`finish_reason=length`
+  is counted `ok` at the gateway, which cannot know whether the client expected it; the
+  harness judges that. Likewise `[DONE]` with no `finish_reason` at all is `ok` at the
+  gateway, though the harness scores it `upstream_truncated`.) Treat it like "a pool dies"
+  below. The gateway judges an error frame only up to 64 KiB per line (the harness, 1 MiB),
+  and adds no `upstream_truncated` frame after `[DONE]`, since clients stop reading there.
+  **A mid-stream cut is outcome `truncated`, not `error`, so the `NoHealthyUpstream`
+  alert, which watches `error` together with fallbacks, does not see it.** `truncated`
+  shows up only in this success-rate alert.
+- `pool_timeout` means the gateway's own connection pool is full, not an upstream.
+  Check that `GATEWAY_MAX_CONNECTIONS` (or the derived default) covers
+  `GATEWAY_MAX_INFLIGHT`; it never fails over to another pool.
+- `error` is a failure before the first token; see "a pool dies".
+
 ## A pool dies
 
 **You see:** the `NoHealthyUpstream` alert; fallback rate > 0 and error rate > 0
@@ -87,3 +117,13 @@ Re-run the sweep (`make loadtest`) once the service is stable and compare the ce
 to the last known-good run. A ceiling that dropped means the incident left the service
 degraded (a slower node, a smaller KV budget). The number you compare against is the
 one the harness measured, never a remembered figure.
+
+The harness scores each request into exactly one outcome: `ok`, `length_truncated`,
+`upstream_truncated`, `empty_visible_answer`, `error`, `timeout`, `shed` or `rate_limited`.
+Only `ok` can be good. Run it with `--warmup-requests` (at least the concurrency of the
+highest level, and below `--requests-per-level`) so the cold start does not enter the
+percentiles. The drain at the end of a level is not yet excluded (issue #67). The records
+file keeps the finish reason and error type per request, so a failure's cause can be read
+back. Against the mock engine, which always stops
+at the token cap, run `make loadtest LOADTEST_FLAGS=--expect-length-stop`; against a real
+engine leave the flag off, so a stream cut by the cap is not counted as a success.

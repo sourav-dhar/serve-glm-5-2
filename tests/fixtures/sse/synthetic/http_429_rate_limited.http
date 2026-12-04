@@ -1,0 +1,4 @@
+HTTP/1.1 429 Too Many Requests
+content-type: application/json
+
+{"error":{"type":"rate_limit_exceeded","message":"per-key rate limit exceeded"}}

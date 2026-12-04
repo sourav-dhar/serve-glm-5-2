@@ -26,11 +26,11 @@ import matplotlib                                               # noqa: E402
 matplotlib.use("Agg")  # headless: render to a file, never open a window
 import matplotlib.pyplot as plt                                # noqa: E402
 
+from analysis.report_slo import resolve_slo                    # noqa: E402
 from harness.metrics import find_ceiling                       # noqa: E402
-from harness.slo import load_slo                               # noqa: E402
 
 
-def render(summary_path: Path, out_path: Path, slo_path: Path) -> Path:
+def render(summary_path: Path, out_path: Path, slo_path: Path | None = None) -> Path:
     data = json.loads(summary_path.read_text())
     levels = sorted(data["levels"], key=lambda x: x["offered_concurrency"])
     if not levels:
@@ -40,7 +40,7 @@ def render(summary_path: Path, out_path: Path, slo_path: Path) -> Path:
     throughput = [lv["output_tokens_per_s"] for lv in levels]
     goodput = [lv["good_output_tokens_per_s"] for lv in levels]
 
-    slo = load_slo(slo_path)
+    slo, _scored_under = resolve_slo(data, str(slo_path) if slo_path else None)
     ceiling = find_ceiling(levels, slo)
     ceiling_c = ceiling.get("ceiling_concurrency")
 
@@ -78,14 +78,15 @@ def render(summary_path: Path, out_path: Path, slo_path: Path) -> Path:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--report", default="loadtest/report/summary.json")
-    p.add_argument("--slo", default="loadtest/slo.yaml")
+    p.add_argument("--slo", default=None,
+                   help="SLO file; default is the SLO the report was scored under (meta.slo)")
     p.add_argument("--out", default="loadtest/report/goodput_curve.png")
     args = p.parse_args(argv)
 
     summary_path = Path(args.report)
     if not summary_path.exists():
         raise SystemExit(f"no report at {summary_path}; run `make loadtest` first")
-    out = render(summary_path, Path(args.out), Path(args.slo))
+    out = render(summary_path, Path(args.out), Path(args.slo) if args.slo else None)
     print(f"wrote {out}")
     return 0
 

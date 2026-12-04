@@ -12,6 +12,16 @@ import os
 from dataclasses import dataclass, field
 from typing import Dict, List
 
+# Extra upstream connections beyond max_inflight, so a retry that overlaps its failed
+# attempt (the old connection is still closing) never has to wait for a free slot.
+POOL_SLACK = 16
+
+
+def _optional_int(name: str) -> int | None:
+    """An integer env var, or None when unset or blank (meaning: derive the default)."""
+    raw = os.environ.get(name, "").strip()
+    return int(raw) if raw else None
+
 
 def _split_csv(raw: str) -> List[str]:
     """Split a comma-separated env value, dropping blanks and surrounding space."""
@@ -62,10 +72,52 @@ class Config:
     rate_per_sec: float = 20.0
     rate_burst: int = 40
 
+    # httpx connection-pool limits towards the engine pools. None means "derive from
+    # max_inflight" (see pool_max_connections). httpx's own default is 100 connections,
+    # so with max_inflight above that, admitted requests would silently queue inside the
+    # client and show up as latency (and, past the pool timeout, as PoolTimeout).
+    max_connections: int | None = None
+    max_keepalive_connections: int | None = None
+
     # Upstream timeouts and bounded retries.
     connect_timeout: float = 5.0
     request_timeout: float = 120.0
+    # How long a request may wait for a free pooled connection before it is answered 503
+    # gateway_saturated. Short on purpose: it must not reuse request_timeout (120 s), or
+    # PoolExhausted would never fire under saturation and callers would just stall.
+    pool_timeout: float = 5.0
     max_retries: int = 2
+
+    def __post_init__(self) -> None:
+        # A pool smaller than the admission limit silently queues admitted requests inside
+        # httpx, so refuse it at start-up instead of letting it show up as latency.
+        if self.max_connections is None:
+            return
+        if self.max_connections < 1:
+            raise ValueError(
+                f"GATEWAY_MAX_CONNECTIONS must be at least 1 (got {self.max_connections})"
+            )
+        if self.max_connections < self.max_inflight:
+            raise ValueError(
+                f"GATEWAY_MAX_CONNECTIONS ({self.max_connections}) must be at least "
+                f"GATEWAY_MAX_INFLIGHT ({self.max_inflight}): a smaller pool silently queues "
+                "admitted requests inside the HTTP client. Raise it, or leave it blank to "
+                "derive it."
+            )
+
+    @property
+    def pool_max_connections(self) -> int:
+        """Pool size: the explicit setting, else max_inflight plus retry-overlap slack."""
+        if self.max_connections is not None:
+            return self.max_connections
+        return self.max_inflight + POOL_SLACK
+
+    @property
+    def pool_max_keepalive(self) -> int:
+        """Idle connections kept warm: the explicit setting, else the same as the pool size."""
+        if self.max_keepalive_connections is not None:
+            return self.max_keepalive_connections
+        return self.max_inflight + POOL_SLACK
 
     @property
     def pools(self) -> List[str]:
@@ -89,7 +141,10 @@ def load_config() -> Config:
         max_queue=int(os.environ.get("GATEWAY_MAX_QUEUE", "64")),
         rate_per_sec=float(os.environ.get("GATEWAY_RATE_PER_SEC", "20")),
         rate_burst=int(os.environ.get("GATEWAY_RATE_BURST", "40")),
+        max_connections=_optional_int("GATEWAY_MAX_CONNECTIONS"),
+        max_keepalive_connections=_optional_int("GATEWAY_MAX_KEEPALIVE_CONNECTIONS"),
         connect_timeout=float(os.environ.get("GATEWAY_CONNECT_TIMEOUT", "5")),
         request_timeout=float(os.environ.get("GATEWAY_REQUEST_TIMEOUT", "120")),
+        pool_timeout=float(os.environ.get("GATEWAY_POOL_TIMEOUT", "5")),
         max_retries=int(os.environ.get("GATEWAY_MAX_RETRIES", "2")),
     )

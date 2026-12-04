@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import AsyncIterator, List, Optional
+from typing import Any, AsyncGenerator, AsyncIterator, List, Optional
 
 import httpx
 
@@ -35,6 +35,16 @@ class UpstreamError(Exception):
     def __init__(self, message: str, status: int = 503) -> None:
         super().__init__(message)
         self.status = status
+
+
+class PoolExhausted(Exception):
+    """The gateway's own httpx connection pool had no free connection in time.
+
+    This is local saturation, not an upstream failure, so it is deliberately not an
+    :class:`UpstreamError`: it must not fail over to another pool (that would push the
+    same overload onto a healthy pool), must not be retried, and must not count against
+    upstream health. The caller answers 503 ``gateway_saturated``.
+    """
 
 
 @dataclass(frozen=True)
@@ -65,18 +75,18 @@ def build_upstreams(config: Config) -> List[Upstream]:
     return upstreams
 
 
-_TRANSPORT_ERRORS = (
-    httpx.ConnectError,
-    httpx.ConnectTimeout,
-    httpx.ReadError,
-    httpx.ReadTimeout,
-    httpx.RemoteProtocolError,
-    httpx.PoolTimeout,
-)
+# Every httpx transport failure (connect, read, write, close, protocol, proxy, unsupported
+# scheme) is an upstream failure, plus DecodingError, which is a RequestError but not a
+# TransportError. A hand-listed subset let httpx.WriteTimeout escape as an HTTP 500 that
+# recorded nothing and leaked the admission slot.
+#
+# httpx.PoolTimeout is a TransportError too, but it is handled *before* this tuple in
+# every `except` chain (see PoolExhausted): it is local saturation, not an upstream failure.
+_TRANSPORT_ERRORS = (httpx.TransportError, httpx.DecodingError)
 
 
 async def _open_stream(
-    client: httpx.AsyncClient, upstream: Upstream, body: dict
+    client: httpx.AsyncClient, upstream: Upstream, body: dict[str, Any]
 ) -> AsyncIterator[bytes]:
     """Stream one upstream's response bytes, or raise :class:`UpstreamError`.
 
@@ -101,26 +111,29 @@ async def _open_stream(
             async for chunk in resp.aiter_bytes():
                 if chunk:
                     yield chunk
+    except httpx.PoolTimeout as exc:
+        raise PoolExhausted(f"connection pool exhausted before reaching {upstream.name}") from exc
     except _TRANSPORT_ERRORS as exc:
         raise UpstreamError(f"{upstream.name} transport error: {exc}", status=503) from exc
 
 
 async def stream_chat(
-    body: dict,
+    body: dict[str, Any],
     *,
     upstreams: List[Upstream],
     policy: RetryPolicy,
     timeout: httpx.Timeout,
     client: Optional[httpx.AsyncClient] = None,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Forward ``body`` to the upstreams in order, streaming the winner's bytes.
 
     Yields raw SSE bytes. Raises :class:`UpstreamError` if every upstream fails
     before any token is streamed, or if a committed stream is cut off mid-flight.
+    Raises :class:`PoolExhausted` (no failover, no retry) if the local connection pool
+    is full.
     """
     owns_client = client is None
-    if owns_client:
-        client = httpx.AsyncClient(timeout=timeout)
+    http = client if client is not None else httpx.AsyncClient(timeout=timeout)
 
     streamed_any = False
     last_error: Optional[UpstreamError] = None
@@ -129,7 +142,7 @@ async def stream_chat(
             attempt = 0
             while True:
                 try:
-                    async for chunk in _open_stream(client, upstream, body):
+                    async for chunk in _open_stream(http, upstream, body):
                         streamed_any = True
                         yield chunk
                     return  # upstream finished cleanly
@@ -152,17 +165,17 @@ async def stream_chat(
         raise last_error or UpstreamError("no upstreams configured", status=503)
     finally:
         if owns_client:
-            await client.aclose()
+            await http.aclose()
 
 
 async def complete_chat(
-    body: dict,
+    body: dict[str, Any],
     *,
     upstreams: List[Upstream],
     policy: RetryPolicy,
     timeout: httpx.Timeout,
     client: Optional[httpx.AsyncClient] = None,
-) -> dict:
+) -> dict[str, Any]:
     """Non-streaming forward: return the upstream's JSON completion.
 
     Same failover and bounded-retry rules as :func:`stream_chat`, but simpler,
@@ -170,8 +183,7 @@ async def complete_chat(
     be tried until one succeeds or the list is exhausted.
     """
     owns_client = client is None
-    if owns_client:
-        client = httpx.AsyncClient(timeout=timeout)
+    http = client if client is not None else httpx.AsyncClient(timeout=timeout)
     last_error: Optional[UpstreamError] = None
     try:
         for idx, upstream in enumerate(upstreams):
@@ -183,15 +195,21 @@ async def complete_chat(
             attempt = 0
             while True:
                 try:
-                    resp = await client.post(upstream.chat_url, json=payload, headers=headers)
+                    resp = await http.post(upstream.chat_url, json=payload, headers=headers)
                     if resp.status_code >= 400:
                         raise UpstreamError(
                             f"{upstream.name} returned {resp.status_code}", status=resp.status_code
                         )
-                    return resp.json()
+                    result: dict[str, Any] = resp.json()
+                    return result
+                except httpx.PoolTimeout as exc:
+                    raise PoolExhausted(
+                        f"connection pool exhausted before reaching {upstream.name}"
+                    ) from exc
                 except (UpstreamError, *_TRANSPORT_ERRORS) as exc:
                     last_error = (
-                        exc if isinstance(exc, UpstreamError)
+                        exc
+                        if isinstance(exc, UpstreamError)
                         else UpstreamError(f"{upstream.name} transport error: {exc}", status=503)
                     )
                     if is_retryable_status(last_error.status) and can_retry(policy, attempt, 0):
@@ -207,4 +225,4 @@ async def complete_chat(
         raise last_error or UpstreamError("no upstreams configured", status=503)
     finally:
         if owns_client:
-            await client.aclose()
+            await http.aclose()

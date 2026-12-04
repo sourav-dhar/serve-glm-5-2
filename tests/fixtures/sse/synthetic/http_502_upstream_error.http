@@ -1,0 +1,4 @@
+HTTP/1.1 502 Bad Gateway
+content-type: application/json
+
+{"error":{"type":"upstream_error","message":"boom"}}

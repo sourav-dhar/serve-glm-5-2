@@ -1,0 +1,19 @@
+{
+  "description": "The stream goes silent after one token; the caller gives up at t=31 s (deadline 30 s).",
+  "synthetic": true,
+  "params": {
+    "deadline_s": 30.0
+  },
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": false,
+    "continuous_usage": false,
+    "outcome": "timeout",
+    "ttft_first_s": 1.0,
+    "e2e_s": 1.0,
+    "client_tokens": 1,
+    "n_chunks": 2
+  }
+}

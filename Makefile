@@ -5,6 +5,11 @@
 SHELL := /bin/bash
 PY ?= python3
 TARGET_BASE_URL ?= http://localhost:8080/v1
+# Extra harness flags. The mock engine always stops at the token cap, so against it run
+#   make loadtest LOADTEST_FLAGS=--expect-length-stop
+# (finish_reason=length is then the intended finish). Leave it empty against a real engine, so a
+# stream cut by the cap is scored length_truncated, not ok.
+LOADTEST_FLAGS ?=
 
 .DEFAULT_GOAL := help
 
@@ -35,7 +40,7 @@ gateway: ## Run the FastAPI gateway (auth, rate limit, SSE, retries, fallback, s
 # --- Load test ----------------------------------------------------------------
 .PHONY: loadtest
 loadtest: ## Sweep offered load and find the concurrency ceiling (pure-Python harness). Writes loadtest/report/.
-	$(PY) -m harness.run_harness --base-url $(TARGET_BASE_URL) --profile sweep --slo loadtest/slo.yaml --out loadtest/report
+	$(PY) -m harness.run_harness --base-url $(TARGET_BASE_URL) --profile sweep --slo loadtest/slo.yaml --out loadtest/report $(LOADTEST_FLAGS)
 
 .PHONY: sweep
 sweep: ## GuideLLM sweep variant (needs guidellm installed). Same output dir.
@@ -90,6 +95,10 @@ lint: ## Ruff lint and format check (the `ruff` CI job).
 typecheck: ## mypy ratchet and strict check of tools/ (the `mypy` CI job; add --against origin/main on a PR).
 	uv run python tools/mypy_ratchet.py
 	uv run mypy --strict tools
+
+.PHONY: cookbook
+cookbook: ## Run every marked command in docs/cookbook/*.md and check its documented output.
+	uv run python tools/run_cookbook.py docs/cookbook/*.md
 
 .PHONY: cov
 cov: ## Tests with coverage, then the per-package floors (the `pytest` CI job).

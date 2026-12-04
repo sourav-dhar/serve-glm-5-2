@@ -12,7 +12,7 @@ takes. This is what `slo.yaml` targets and what the sweep uses by default. It is
 decode-heavy relative to prefill, so it stresses the KV cache and inter-token
 latency more than prompt processing.
 
-Drive it with `make loadtest` (pure-Python harness) or `make sweep` (GuideLLM).
+Drive it with `make loadtest` (pure-Python harness) or `make sweep` (GuideLLM). Against the mock engine, which always stops at the token cap, use `make loadtest LOADTEST_FLAGS=--expect-length-stop`; against a real engine leave the flag off.
 
 ## 2. Long context: large prompt, short answer
 

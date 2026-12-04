@@ -38,6 +38,7 @@ dev = [
   "pytest-cov>=6.0,<8.0",
   "coverage[toml]>=7.6,<8.0",
   "hypothesis>=6.100,<7.0",
+  "mutmut>=3.2,<4.0",
   "types-PyYAML>=6.0,<7.0",
   "tomli>=2.0; python_version<'3.11'",
 ]
@@ -71,17 +72,12 @@ extend-exclude = ["*.egg-info"]
 # Legacy starter files are excluded until a later WP rewrites them (see per-file-ignores below).
 exclude = [
   "*.md",
-  "analysis/ceiling.py",
-  "analysis/cost_per_goodput.py",
   "analysis/goodput_curve.py",
   "engine/healthcheck.py",
   "gateway/app.py",
   "gateway/fallback.py",
   "gateway/retries.py",
-  "harness/load_client.py",
-  "harness/metrics.py",
   "harness/mock_engine.py",
-  "harness/run_harness.py",
   "tests/test_gateway.py",
   "tests/test_slo_parser.py",
 ]
@@ -96,17 +92,13 @@ ignore = ["E501"]
 # reformatted line). Each file is removed from this list when a later WP rewrites it; new files get
 # no ignores. C408 and B904 are kept for behaviour/traceback reasons even after a rewrite.
 [tool.ruff.lint.per-file-ignores]
-"analysis/ceiling.py" = ["I001"]
 "analysis/goodput_curve.py" = ["I001"]
-"gateway/app.py" = ["C408", "F401", "UP045"]
+"gateway/app.py" = ["C408", "UP045"]
 "gateway/auth.py" = ["UP006", "UP035", "UP045"]
 "gateway/config.py" = ["UP006", "UP035"]
 "gateway/fallback.py" = ["UP006", "UP035", "UP045"]
 "gateway/ratelimit.py" = ["UP006", "UP035"]
 "gateway/shed.py" = ["B904", "UP037"]
-"harness/load_client.py" = ["UP006", "UP035", "UP045"]
-"harness/metrics.py" = ["UP006", "UP035", "UP045"]
-"harness/run_harness.py" = ["I001"]
 "tests/test_gateway.py" = ["C408"]
 
 [tool.ruff.lint.isort]
@@ -127,3 +119,16 @@ warn_unused_configs = true
 # so the setting lives here. Legacy modules keep their existing errors, held by
 # tools/mypy_ratchet.py; a module absent from .mypy-baseline.json may have none.
 strict = true
+
+# Mutation testing for the metric math and the SSE parser (WP-04 step 13). Survivors are justified
+# in docs/mutation/metrics.md and docs/mutation/protocol.md. Run: uv run mutmut run
+[tool.mutmut]
+source_paths = ["harness/metrics.py", "harness/protocol.py"]
+pytest_add_cli_args_test_selection = [
+  "tests/test_metrics_full_slo.py",
+  "tests/test_metrics_property.py",
+  "tests/test_slo_parser.py",
+  "tests/test_protocol.py",
+  "tests/test_protocol_property.py",
+]
+also_copy = ["harness/", "tests/", "loadtest/", "pyproject.toml"]

@@ -1,0 +1,25 @@
+{
+  "description": "Three bad frames (invalid JSON, JSON that is not an object, a line that is not an SSE field) are counted and skipped; the stream is still scored from the rest.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 3,
+    "saw_done": true,
+    "continuous_usage": false,
+    "outcome": "ok",
+    "finish_reason": "stop",
+    "ttft_first_s": 0.02,
+    "ttft_visible_s": 0.02,
+    "e2e_s": 0.04,
+    "inter_chunk_s": [
+      0.02
+    ],
+    "client_tokens": 2,
+    "usage_completion_tokens": 2,
+    "token_discrepancy": 0,
+    "usage_missing": false,
+    "n_chunks": 5
+  }
+}

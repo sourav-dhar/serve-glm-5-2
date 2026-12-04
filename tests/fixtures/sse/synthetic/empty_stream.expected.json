@@ -1,0 +1,18 @@
+{
+  "description": "A 200 response whose body is empty.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": false,
+    "continuous_usage": false,
+    "outcome": "upstream_truncated",
+    "ttft_first_s": null,
+    "e2e_s": null,
+    "client_tokens": 0,
+    "n_chunks": 0,
+    "usage_missing": true
+  }
+}

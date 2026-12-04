@@ -9,3 +9,6 @@
 *.webp binary
 *.ico binary
 *.pdf binary
+
+# SSE fixtures are byte-exact wire captures: CRLF and CR line endings are test inputs.
+tests/fixtures/sse/** -text

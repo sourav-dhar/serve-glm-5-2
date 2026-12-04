@@ -1,0 +1,25 @@
+{
+  "description": "Fixed-length workload, finish stop with zero tokens: empty_visible_answer (the fixed-length exception is for finish length only).",
+  "synthetic": true,
+  "params": {
+    "expect_length_stop": true,
+    "requested_max_tokens": 3
+  },
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": true,
+    "continuous_usage": false,
+    "outcome": "empty_visible_answer",
+    "finish_reason": "stop",
+    "ttft_first_s": null,
+    "e2e_s": null,
+    "client_tokens": 0,
+    "visible_tokens": 0,
+    "usage_completion_tokens": 0,
+    "token_discrepancy": 0,
+    "usage_missing": false,
+    "n_chunks": 3
+  }
+}
