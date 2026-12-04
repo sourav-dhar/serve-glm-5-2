@@ -806,3 +806,309 @@ def test_module_entry_point_runs_as_a_command() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert "outcome: ok" in proc.stdout
+
+
+# --------------------------------------------------------------------------------------------
+# mutation-killing tests (WP-04 step 13; see docs/mutation/protocol.md)
+#
+# Each test pins behaviour that the spec in the module docstring states and that an earlier
+# mutmut run showed was not yet pinned. Expected values are worked out from the spec by hand.
+
+
+def _raw_frame(obj: dict[str, Any]) -> bytes:
+    return b"data: " + json.dumps(obj).encode() + b"\n\n"
+
+
+def test_to_dict_has_the_field_names_and_a_plain_string_outcome() -> None:
+    import dataclasses
+
+    d = StreamResult(outcome=Outcome.OK).to_dict()
+    assert set(d) == {f.name for f in dataclasses.fields(StreamResult)}
+    assert type(d["outcome"]) is str
+    assert d["outcome"] == "ok"
+
+
+def test_a_non_dict_choice_is_skipped_not_the_end_of_the_search() -> None:
+    body = _raw_frame(
+        {"choices": ["junk", {"index": 0, "delta": {"content": "a"}, "finish_reason": None}]}
+    )
+    assert _score(body).client_tokens == 1
+
+
+@pytest.mark.parametrize("delta", ["junk", None, 7])
+def test_text_is_only_read_when_the_choice_has_no_delta_key(delta: Any) -> None:
+    body = _raw_frame({"choices": [{"index": 0, "delta": delta, "text": "hello"}]})
+    assert _score(body).client_tokens == 0
+    assert _score(_raw_frame({"choices": [{"index": 0, "text": "hello"}]})).client_tokens == 1
+
+
+@pytest.mark.parametrize(
+    ("err", "want"),
+    [
+        ({"type": 5}, "error"),
+        ({"type": ["x"]}, "error"),
+        ({"type": ""}, "error"),
+        ({"message": "no type"}, "error"),
+        ("just a string", "error"),
+        ({"type": "boom"}, "boom"),
+    ],
+)
+def test_error_type_must_be_a_non_empty_string(err: Any, want: str) -> None:
+    r = _score(_stream(_raw_frame({"error": err}), DONE))
+    assert r.outcome is Outcome.ERROR
+    assert r.error_type == want
+
+
+def test_data_after_done_does_not_move_the_clock() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(_stream(_frame({"content": "a"}, "stop"), DONE), 1.0)
+    p.feed(b"data: late\n\n", 5.0)  # ignored whole, including its arrival time
+    assert p.finish(2.0).elapsed_s == 2.0
+
+
+def test_empty_feeds_add_no_bytes_but_do_not_erase_earlier_ones() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(b"x", 1.0)
+    p.feed(b"", 2.0)
+    r = p.finish(3.0, eof=False)
+    assert r.outcome is Outcome.UPSTREAM_TRUNCATED  # some bytes arrived, so it is a cut stream
+    q = StreamParser(started_at=0.0)
+    q.feed(b"", 1.0)
+    assert q.finish(2.0, eof=False).error_type == "transport_error"
+
+
+def test_unterminated_last_line_counts_at_the_finish_time_from_the_send_time() -> None:
+    p = StreamParser(started_at=0.5)
+    p.feed(b'data: {"choices":[{"index":0,"delta":{"content":"a"}}]}', 1.0)
+    r = p.finish(2.0)
+    assert r.ttft_first_s == 1.5  # finish time minus send time, not the feed time
+
+
+def test_deadline_is_measured_from_the_send_time() -> None:
+    p = StreamParser(started_at=100.0, deadline_s=5.0)
+    p.feed(_frame({"content": "a"}), 103.0)
+    p.feed(_stream(_frame({}, "stop"), DONE), 104.0)
+    r = p.finish(104.0)
+    assert r.outcome is Outcome.OK
+    assert r.e2e_s == 3.0
+
+
+def test_invalid_utf8_in_a_json_string_is_replaced_not_dropped() -> None:
+    raw = b'data: {"choices":[{"index":0,"delta":{"content":"a\xffb"}}]}\n\n'
+    r = _score(raw)
+    assert r.client_tokens == 1
+    assert r.n_malformed_frames == 0
+
+
+def test_every_invalid_json_frame_is_counted() -> None:
+    assert _score(b"data: {oops\n\ndata: {oops2\n\n").n_malformed_frames == 2
+
+
+def test_http_error_body_with_invalid_utf8_still_yields_its_error_type() -> None:
+    body = b'{"error":{"type":"rate_limit_exceeded","message":"\xff"}}'
+    r = protocol.classify_http_error(429, body, started_at=0.0, now=1.0)
+    assert r.outcome is Outcome.RATE_LIMITED
+    assert r.error_type == "rate_limit_exceeded"
+
+
+def test_parse_stream_passes_eof_through() -> None:
+    r = protocol.parse_stream([], started_at=0.0, eof=False)
+    assert r.outcome is Outcome.ERROR
+    assert r.error_type == "transport_error"
+
+
+def test_iter_lines_gives_start_end_and_next_start() -> None:
+    assert list(protocol._iter_lines(b"ab\ncd")) == [(0, 2, 3), (3, 5, 5)]
+    assert list(protocol._iter_lines(b"ab\n")) == [(0, 2, 3)]
+    assert list(protocol._iter_lines(b"a\r\nb\rc")) == [(0, 1, 3), (3, 4, 5), (5, 6, 6)]
+    assert list(protocol._iter_lines(b"")) == []
+
+
+def test_split_events_cuts_only_after_blank_lines_that_follow_content() -> None:
+    assert protocol._split_events(b"") == []
+    two = b"data: 1\n\nevent: x\ndata: 2\ndata: 3\n\n"
+    assert protocol._split_events(two) == [b"data: 1\n\n", b"event: x\ndata: 2\ndata: 3\n\n"]
+
+
+def test_build_replay_with_no_cuts_sends_the_whole_body_at_the_gap() -> None:
+    sched = protocol.build_replay(b"data: a\n\n", {"chunks": []}, gap_s=0.05)
+    assert sched.chunks == ((0.05, b"data: a\n\n"),)
+
+
+def test_build_replay_cuts_must_advance_and_may_end_exactly_at_the_body_end() -> None:
+    body = b"data: a\n\n"
+    for cuts in (
+        [{"end": 3, "t": 0.1}, {"end": 3, "t": 0.2}],
+        [{"end": 0, "t": 0.1}],
+    ):
+        with pytest.raises(ValueError, match=r"^chunk offsets must be increasing$"):
+            protocol.build_replay(body, {"chunks": cuts})
+    with pytest.raises(ValueError, match=r"^chunk offset past the end of the body$"):
+        protocol.build_replay(body, {"chunks": [{"end": len(body) + 1, "t": 0.1}]})
+    whole = protocol.build_replay(body, {"chunks": [{"end": len(body), "t": 0.5}]})
+    assert whole.chunks == ((0.5, body),)  # no empty remainder chunk
+
+
+def test_replay_defaults_are_exact() -> None:
+    body = _stream(_frame({"content": "a"}), _frame({"content": "b"}), _frame({}, "stop"), DONE)
+    r = protocol.replay(body)
+    assert r.ttft_first_s == 0.01  # exact: the send time defaults to 0.0
+    assert r.e2e_s == 0.02
+    assert protocol.replay(body, gap_s=0.05).ttft_first_s == 0.05
+
+
+def test_replay_passes_eof_from_the_timing() -> None:
+    r = protocol.replay(b"", {"eof": False})
+    assert r.outcome is Outcome.ERROR
+    assert r.error_type == "transport_error"
+
+
+def test_parse_http_response_edges() -> None:
+    raw = b"HTTP/1.1 200 OK\r\n\r\nA\r\n\r\nB"
+    assert protocol.parse_http_response(raw) == (200, b"A\r\n\r\nB")  # first separator wins
+    # the status must be on the first line, not assembled from later header lines
+    with pytest.raises(ValueError, match="HTTP"):
+        protocol.parse_http_response(b"HTTP/1.1\n429\nx: y\n\nbody")
+    with pytest.raises(ValueError, match="HTTP"):
+        protocol.parse_http_response(b"HTTP/1.1\n429 Too Many\n\nbody")
+    with pytest.raises(
+        ValueError,
+        match=r"^not an HTTP response: expected a status line like 'HTTP/1\.1 429 \.\.\.'$",
+    ):
+        protocol.parse_http_response(b"nope")
+
+
+def test_format_result_exact_text() -> None:
+    r = StreamResult(
+        outcome=Outcome.OK,
+        finish_reason="stop",
+        ttft_first_s=0.1,
+        ttft_reasoning_s=0.1,
+        ttft_visible_s=0.25,
+        e2e_s=0.5,
+        inter_chunk_s=(0.1, 0.3),
+        itl_samples_s=(0.1, 0.15, 0.15),
+        client_tokens=4,
+        reasoning_tokens=1,
+        visible_tokens=3,
+        usage_completion_tokens=4,
+        usage_reasoning_tokens=1,
+        token_discrepancy=0,
+        usage_missing=False,
+        saw_done=True,
+        n_chunks=6,
+        n_malformed_frames=1,
+        continuous_usage=True,
+        chunk_tokens=(1, 1, 2),
+    )
+    assert protocol.format_result(r) == "\n".join(
+        [
+            "outcome: ok",
+            "finish_reason: stop",
+            "http_status: 200",
+            "error_type: None",
+            "ttft_first_s: 0.1000",
+            "ttft_reasoning_s: 0.1000",
+            "ttft_visible_s: 0.2500",
+            "e2e_s: 0.5000",
+            "tokens: client=4 reasoning=1 visible=3 usage=4 usage_reasoning=1 discrepancy=0",
+            "usage_missing: False",
+            "chunks: n=6 token_chunks=3 malformed=1 saw_done=True continuous_usage=True",
+            "inter_chunk_s: n=2 mean=0.2000 p50=0.2000 max=0.3000",
+            "itl_samples_s: n=3 mean=0.1333 p50=0.1500 max=0.1500",
+        ]
+    )
+    empty = protocol.format_result(StreamResult(outcome=Outcome.SHED, http_status=429))
+    assert empty.splitlines()[-2:] == ["inter_chunk_s: n=0", "itl_samples_s: n=0"]
+
+
+def test_cli_help_text(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as stop:
+        protocol.main(["--help"])
+    assert stop.value.code == 0
+    out = capsys.readouterr().out
+    assert out.startswith("usage: python -m harness.protocol ")
+    desc = "Score a saved SSE body (or HTTP error) and print the outcome and latencies."
+    assert f"\n\n{desc}\n\n" in out
+    for text in (
+        "a .sse stream body or .http response",
+        "print the StreamResult as JSON",
+        "whole-request deadline in seconds",
+        "finish_reason=length is the intended finish (fixed-length workloads)",
+        "the max_tokens the request asked for",
+    ):
+        assert f" {text}\n" in out
+
+
+def test_cli_requires_replay(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stop:
+        protocol.main([])
+    assert stop.value.code == 2
+    assert "--replay" in capsys.readouterr().err
+
+
+def test_cli_http_json_is_indented_and_measures_ten_milliseconds(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert protocol.main(["--replay", str(SYN / "http_429_shed.http"), "--json"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith('{\n  "outcome": "shed",\n  "finish_reason": null,\n')
+    assert json.loads(out)["elapsed_s"] == 0.01
+    assert protocol.main(["--replay", str(SYN / "http_429_shed.http")]) == 0
+    assert "inter_chunk_s: n=0" in capsys.readouterr().out
+
+
+def test_cli_looks_for_the_two_lowercase_sidecars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = tmp_path / "x.sse"
+    f.write_bytes(DONE)
+    asked: list[str] = []
+
+    def spy(path: Path, suffix: str) -> None:
+        assert path == f
+        asked.append(suffix)
+
+    monkeypatch.setattr(protocol, "_sidecar", spy)
+    assert protocol.main(["--replay", str(f)]) == 0
+    assert sorted(asked) == [".expected.json", ".timing.json"]
+
+
+def test_cli_uses_the_sidecar_params_when_no_flag_is_given(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # finish_length_short.expected.json asks for 8 tokens, expects a length stop, got 3
+    assert protocol.main(["--replay", str(SYN / "finish_length_short.sse"), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "length_truncated"
+
+
+def test_cli_length_flag_and_default_on_a_bare_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    f = tmp_path / "x.sse"
+    f.write_bytes(_stream(_frame({"content": "a"}), _frame({}, "length"), DONE))
+    assert protocol.main(["--replay", str(f), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "length_truncated"
+    assert protocol.main(["--replay", str(f), "--json", "--expect-length-stop"]) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "ok"
+
+
+def test_cli_reads_sidecars_as_utf8_whatever_the_locale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = tmp_path / "x.sse"
+    f.write_bytes(DONE)
+    (tmp_path / "x.expected.json").write_text(
+        json.dumps({"description": "caf\u00e9"}, ensure_ascii=False), encoding="utf-8"
+    )
+    original = Path.read_text
+    encodings: list[str | None] = []
+
+    def spy(self: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        encodings.append(encoding)
+        return original(self, encoding=encoding, errors=errors)
+
+    monkeypatch.setattr(Path, "read_text", spy)
+    assert protocol.main(["--replay", str(f)]) == 0
+    assert encodings == ["utf-8"]  # the one sidecar that exists, read as UTF-8 on every platform

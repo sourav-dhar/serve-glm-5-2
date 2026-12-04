@@ -437,6 +437,32 @@ them, and the harness must agree with it.
   cost divided by the **visible** tokens of good requests only. Both are reported, each labelled
   with its token basis. This is a predeclared default; the choice is decided 2026-12-04 (#61). Zero counted tokens gives no
   finite cost, never a division by zero.
+- **Implementation notes (WP-04).** The harness implements the definitions above. Where it adds a
+  rule they do not state, the rule is listed here, and any later change to it changes this list.
+  - *Unlabelled 429s.* A 429 whose body is unparseable or carries an unknown error type is
+    classified `shed`, not `rate_limited`, so that it cannot hide from the service-availability
+    alert, which excludes only per-tenant `rate_limited` responses.
+  - *Admitted.* Admitted requests are the offered requests minus those shed or rate-limited;
+    success among admitted is undefined (no value) when none was admitted.
+  - *Censoring.* Timeouts are censored at the whole-request deadline for end-to-end latency and for
+    TTFT alike. A timeout record with no deadline value is an error, never a silent drop. The
+    summary flags a p99 that falls in the censored tail as a lower bound.
+  - *Window.* A request belongs to the measurement window by its send time (start inclusive, end
+    exclusive); a request with no send time is always inside it.
+  - *Truncation.* A stream that ends without `[DONE]` is `upstream_truncated` even when a finish
+    reason was seen. For a fixed-length workload (`expect_length_stop`), finish `length` is `ok`
+    unless the usage count shows the cap was hit early, which is `length_truncated`.
+  - *Inter-token latency.* The per-token estimator exists only when every token-carrying chunk
+    carries a cumulative usage count (`continuous_usage_stats`): each gap between token-carrying
+    chunks is divided by that chunk's token count. Otherwise the harness reports inter-chunk latency
+    only and flags the client token count as an estimate.
+  - *Reported with the primary figures, never in their place.* TTFT-reasoning, TTFT-visible and
+    inter-chunk percentiles come from `ok` requests only.
+  - *Gateway.* The gateway counts a committed stream that was cut, or that closed without `[DONE]`,
+    as `truncated`. Exhaustion of its own connection pool is answered 503 `gateway_saturated` with
+    outcome `pool_timeout`: local saturation, not an upstream failure, so it neither retries nor
+    fails over. The success-rate alert divides by every outcome except `unauthorized` and
+    `rate_limited`, so truncated, shed, error and `pool_timeout` all count against it.
 
 ### 5.1 The SLO is a target, not a measurement
 

@@ -1,0 +1,178 @@
+"""The harness entrypoint (WP-04 steps 8 and 9): warm-up, deadline, ceiling and best-cost output.
+
+``main()`` runs end to end against the in-process mock engine through an ASGI transport, so no
+socket is opened. The mock streams throwaway tokens: these tests check wiring, not performance.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from harness import load_client, mock_engine, run_harness
+
+SLO = "loadtest/slo.yaml"
+# The mock engine always ends with finish_reason=length at the requested count, which is only
+# an `ok` for a fixed-length workload.
+FIXED = ("--expect-length-stop",)
+
+
+@pytest.fixture(autouse=True)
+def in_process_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Route the harness's client to the mock engine app instead of a socket."""
+    real = load_client.run_level
+    monkeypatch.setattr(mock_engine, "PREFILL_DELAY_S", 0.0)
+    monkeypatch.setattr(mock_engine, "PER_TOKEN_DELAY_S", 0.001)
+
+    def wired(*args: Any, **kwargs: Any) -> Any:
+        transport = httpx.ASGITransport(app=mock_engine.app)
+        return functools.partial(real, transport=transport)(*args, **kwargs)
+
+    monkeypatch.setattr("harness.run_harness.run_level", wired)
+
+
+def argv(out: Path, *extra: str) -> list[str]:
+    return [
+        "--base-url",
+        "http://engine.test/v1",
+        "--levels",
+        "1,2",
+        "--requests-per-level",
+        "6",
+        "--prompt-tokens",
+        "16",
+        "--output-tokens",
+        "4",
+        "--slo",
+        SLO,
+        "--out",
+        str(out),
+        *extra,
+    ]
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_sweep_end_to_end_prints_the_ceiling_and_writes_the_summary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run_harness.main(argv(tmp_path, *FIXED)) == 0
+    out = capsys.readouterr().out
+    assert "ceiling:" in out
+    assert "best-cost point" not in out  # no --usd-per-hour, so no cost claim
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    meta = summary["meta"]
+    assert meta["deadline_s"] == 60.0
+    assert meta["warmup_requests"] == 0
+    assert meta["percentile_population"] == "ok_plus_censored_timeouts"
+    assert meta["expect_length_stop"] is True
+    assert [lv["offered"] for lv in summary["levels"]] == [6, 6]
+    assert all(lv["n_ok"] == 6 for lv in summary["levels"])
+    assert summary["best_cost"] is None
+    assert summary["ceiling"]["ceiling_concurrency"] == 2
+    assert len(read_jsonl(tmp_path / "records-c1.jsonl")) == 6
+
+
+def test_warmup_records_are_kept_in_the_jsonl_but_excluded_from_the_stats(tmp_path: Path) -> None:
+    assert run_harness.main(argv(tmp_path, *FIXED, "--warmup-requests", "2")) == 0
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["meta"]["warmup_requests"] == 2
+    for lv, c in zip(summary["levels"], (1, 2), strict=True):
+        assert lv["offered"] == 4
+        assert lv["excluded_by_window"] == 2
+        rows = read_jsonl(tmp_path / f"records-c{c}.jsonl")
+        assert len(rows) == 6  # retained in the raw output
+        flags = [bool(r.get("warmup")) for r in rows]
+        assert flags == [True, True, False, False, False, False]  # the first two sent
+        assert all("warmup" not in r for r in rows if not r.get("warmup"))
+
+
+def test_the_best_cost_point_is_printed_beside_the_ceiling(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run_harness.main(argv(tmp_path, *FIXED, "--usd-per-hour", "10")) == 0
+    out = capsys.readouterr().out
+    assert "ceiling:" in out
+    assert "best-cost point:" in out
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["best_cost"]["cost_usd_per_million_tokens"] > 0
+    assert summary["meta"]["usd_per_hour"] == 10.0
+
+
+def test_expect_length_stop_and_deadline_reach_the_run_and_the_meta(tmp_path: Path) -> None:
+    # The mock finishes with finish_reason=length at the requested count: ok only when expected.
+    assert run_harness.main(argv(tmp_path, "--expect-length-stop", "--deadline-s", "45")) == 0
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["meta"]["expect_length_stop"] is True
+    assert summary["meta"]["deadline_s"] == 45.0
+    assert all(lv["n_ok"] == 6 for lv in summary["levels"])
+
+
+def test_without_expect_length_stop_a_length_finish_is_not_ok(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run_harness.main(argv(tmp_path)) == 0
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    # Same mock, same finish: the default run counts the length stop as a miss, not as success.
+    assert all(lv["n_ok"] == 0 and lv["n_length_truncated"] == 6 for lv in summary["levels"])
+    assert summary["ceiling"]["ceiling_concurrency"] is None
+    assert "ceiling: None" in capsys.readouterr().out
+
+
+def test_spike_profile_uses_warmup_and_writes_both_phases(tmp_path: Path) -> None:
+    code = run_harness.main(
+        argv(
+            tmp_path,
+            *FIXED,
+            "--profile",
+            "spike",
+            "--base-concurrency",
+            "1",
+            "--warmup-requests",
+            "1",
+        )
+    )
+    assert code == 0
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["profile"] == "spike"
+    assert [lv["phase"] for lv in summary["levels"]] == ["baseline", "spike_3x"]
+    assert all(lv["offered"] == 5 for lv in summary["levels"])
+
+
+def test_a_deadline_that_does_not_exceed_the_e2e_bound_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        run_harness.main(argv(tmp_path, "--deadline-s", "20"))
+    assert exc.value.code == 2
+    assert "deadline" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad", ["-1", "6", "7"])
+def test_warmup_must_leave_requests_to_measure(
+    tmp_path: Path, bad: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        run_harness.main(argv(tmp_path, "--warmup-requests", bad))
+    assert exc.value.code == 2
+    assert "warmup" in capsys.readouterr().err
+
+
+def test_fmt_handles_missing_values() -> None:
+    assert run_harness._fmt(None) == "n/a"
+    assert run_harness._fmt(1.5) == "1.5"
+
+
+def test_best_cost_point_says_none_when_no_level_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run_harness.main(argv(tmp_path, "--usd-per-hour", "10")) == 0  # length stops: misses
+    assert "best-cost point: none" in capsys.readouterr().out
+    assert json.loads((tmp_path / "summary.json").read_text())["best_cost"] is None

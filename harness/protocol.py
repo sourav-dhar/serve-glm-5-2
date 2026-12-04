@@ -185,12 +185,12 @@ class StreamParser:
         self._buf = bytearray()
         self._chunks: list[_Chunk] = []
         self._last_now = started_at
-        self._cur_rel = 0.0
+        self._cur_rel: float  # set by feed/finish before every drain; never read before
         self._timed_out = False
         self._saw_done = False
         self._finish_reason: str | None = None
         self._has_error = False
-        self._error_type: str | None = None
+        self._error_type: str | None  # set together with _has_error; read only when it is True
         self._usage_completion: int | None = None
         self._usage_reasoning: int | None = None
         self._n_frames = 0
@@ -254,7 +254,6 @@ class StreamParser:
             start = m.end()
         if final and not self._saw_done and start < n:
             self._line(bytes(buf[start:]))
-            start = n
         if self._saw_done:
             buf.clear()
         else:
@@ -265,7 +264,7 @@ class StreamParser:
             return
         name, _, value = line.partition(b":")
         if name == b"data":
-            self._data(value[1:] if value.startswith(b" ") else value)
+            self._data(value)  # the optional space after the colon is stripped with the payload
         elif name not in _FIELDS:
             self._malformed += 1
 
@@ -372,7 +371,6 @@ class StreamParser:
         return StreamResult(
             outcome=outcome,
             finish_reason=self._finish_reason,
-            http_status=200,
             error_type=error_type,
             ttft_first_s=times[0] if chunks else None,
             ttft_reasoning_s=next((c.t for c in chunks if c.reasoning), None),
@@ -650,7 +648,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             deadline = args.deadline if args.deadline is not None else params.get("deadline_s")
             expect = args.expect_length_stop
             if expect is None:
-                expect = bool(params.get("expect_length_stop", False))
+                expect = bool(params.get("expect_length_stop"))
             max_tokens = (
                 args.max_tokens
                 if args.max_tokens is not None

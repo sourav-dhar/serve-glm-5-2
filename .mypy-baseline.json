@@ -3,9 +3,7 @@
   "gateway/ratelimit.py": 1,
   "gateway/retries.py": 1,
   "gateway/shed.py": 1,
-  "harness/load_client.py": 1,
   "harness/mock_engine.py": 5,
-  "harness/run_harness.py": 10,
   "tests/test_gateway.py": 7,
   "tests/test_no_upstream_name.py": 1,
   "tests/test_shed.py": 6

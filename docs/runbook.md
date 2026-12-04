@@ -104,3 +104,10 @@ Re-run the sweep (`make loadtest`) once the service is stable and compare the ce
 to the last known-good run. A ceiling that dropped means the incident left the service
 degraded (a slower node, a smaller KV budget). The number you compare against is the
 one the harness measured, never a remembered figure.
+
+The harness scores each request into exactly one outcome: `ok`, `length_truncated`,
+`upstream_truncated`, `empty_visible_answer`, `error`, `timeout`, `shed` or `rate_limited`.
+Only `ok` can be good. Run it with `--warmup-requests` (about twice the concurrency) so
+the cold start does not enter the percentiles. Against the mock engine, which always stops
+at the token cap, run `make loadtest LOADTEST_FLAGS=--expect-length-stop`; against a real
+engine leave the flag off, so a stream cut by the cap is not counted as a success.
