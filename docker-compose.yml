@@ -1,0 +1,55 @@
+# Local stack for wiring and demos on a laptop, with no GPU.
+#
+# It brings up the gateway in front of a mock engine, plus Prometheus and Grafana so
+# the dashboards have data. The mock engine is a wiring stub, not GLM-5.2 (see
+# harness/mock_engine.py): any latency you measure against this stack describes the
+# stub. To point the gateway at a real vLLM engine instead, set GATEWAY_PRIMARY_POOL
+# to that engine's URL and drop the mock-engine service.
+#
+# Bring it up:  docker compose up --build
+# Drive it:     TARGET_BASE_URL=http://localhost:8080/v1 TARGET_API_KEY=sk-local make loadtest
+
+services:
+  mock-engine:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "-m", "harness.mock_engine", "--port", "8000"]
+    expose:
+      - "8000"
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      - mock-engine
+    environment:
+      # A local key so auth is exercised. Never use this outside a laptop.
+      GATEWAY_API_KEYS: "sk-local:local"
+      GATEWAY_PRIMARY_POOL: "http://mock-engine:8000"
+      GATEWAY_MAX_INFLIGHT: "64"
+      GATEWAY_MAX_QUEUE: "16"
+      GATEWAY_RATE_PER_SEC: "50"
+      GATEWAY_RATE_BURST: "100"
+    ports:
+      - "8080:8080"
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:latest
+    depends_on:
+      - prometheus
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
+    volumes:
+      - ./observability/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"

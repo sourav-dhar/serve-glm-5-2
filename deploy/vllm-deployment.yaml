@@ -1,0 +1,75 @@
+# Raw vLLM Deployment, for a cluster without KServe.
+#
+# This runs one 8-GPU engine replica as a plain Deployment + Service. It is the
+# unmanaged alternative to kserve-llmisvc.yaml: you get the engine and its metrics,
+# but autoscaling and canary are wired separately (hpa.yaml, keda-scaledobject.yaml).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-primary
+  namespace: glm-serving
+  labels: { app: vllm, pool: primary }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: vllm, pool: primary }
+  template:
+    metadata:
+      labels: { app: vllm, pool: primary }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:latest   # pin to the exact tag you tested (FACTS §4)
+          args:
+            - "--model=zai-org/GLM-5.2"
+            - "--quantization=fp8"
+            - "--tensor-parallel-size=8"
+            - "--gpu-memory-utilization=0.90"
+            - "--max-model-len=131072"
+            - "--enable-chunked-prefill"
+            - "--speculative-config={\"method\":\"mtp\",\"num_speculative_tokens\":3}"
+            - "--host=0.0.0.0"
+            - "--port=8000"
+          ports:
+            - { name: http, containerPort: 8000 }
+          env:
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef: { name: hf-token, key: token }
+          resources:
+            requests: { nvidia.com/gpu: "8" }
+            limits: { nvidia.com/gpu: "8" }
+          # Liveness restarts a dead process; readiness waits out weight loading so a
+          # loading pod is not killed and not sent traffic. Startup gives the big
+          # download and load a generous window before liveness starts counting.
+          startupProbe:
+            httpGet: { path: /health, port: 8000 }
+            failureThreshold: 60
+            periodSeconds: 30
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 20
+            failureThreshold: 3
+          volumeMounts:
+            - { name: dshm, mountPath: /dev/shm }   # NCCL needs shared memory for TP
+      volumes:
+        - name: dshm
+          emptyDir: { medium: Memory, sizeLimit: 16Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm-primary
+  namespace: glm-serving
+  labels: { app: vllm, pool: primary }
+spec:
+  selector: { app: vllm, pool: primary }
+  ports:
+    - { name: http, port: 8000, targetPort: 8000 }
