@@ -112,23 +112,23 @@ gh api -X PATCH repos/sourav-dhar/serve-glm-5-2 \
 
 Each gate is shown to fail on one planted defect on a throwaway draft PR, closed unmerged. The real banned names are never planted on a public PR (GitHub keeps PR refs and commit objects after a branch is deleted). For `scrub-guard` and `pr-text-scan` the proof is the meta-tests (the guard fails on a name planted in a `tmp_path`; `tools/scan_pr_text.py` has unit tests for a name in a title, body and commit message) or one run with the fake sentinel: set the repository variable `SCRUB_EXTRA_SENTINEL` to a made-up string such as `SCRUB_SENTINEL_TEST`, plant that string in the PR, show the job fail, then delete the variable.
 
-TODO-after-proof: fill the run links when the proof PR has run.
+Proved on a throwaway draft PR (#56, closed unmerged, branch deleted) on 2026-12-04. The name-based gates used a sentinel string injected through a temporary repository variable (since deleted); the real banned names were never put on a public PR.
 
 | Job | Planted defect | Failing run |
 |---|---|---|
-| `ruff` | a lint violation | |
-| `mypy` | a rising error count in one module | |
-| `pytest` | a failing test, and a package below its coverage floor | |
-| `diff-cover` | a changed line with no test | |
-| `gitleaks` | a fake secret in a test string | |
-| `scrub-guard` | meta-test, or the sentinel variable | |
-| `pr-text-scan` | unit tests, or the sentinel variable in the title, body or a commit message | |
-| `windows` | (a path or line-ending failure, if one is found) | |
-| `compose-smoke` | a broken route or a stopped mock engine | |
-| `promtool` | a broken alert rule | |
-| `kubeconform` | a manifest YAML error | |
-| `link-check` | a dead link (informational) | |
-| `review-record` | an empty "Independent review" section on a `major` PR | |
+| `ruff` | unused imports and an unsorted import block in a new tool module | [failing run](https://github.com/sourav-dhar/serve-glm-5-2/actions/runs/47287962352/job/144889137258) |
+| `mypy` | a type error in a new module (`tools/_planted.py`): "a module that is not in the baseline" | [failing run](https://github.com/sourav-dhar/serve-glm-5-2/actions/runs/47287962352/job/144889137763) |
+| `pytest` | an untested file pulled `gateway` below its coverage floor (78.88% < 80.1%); no failing unit test was planted | [failing run](https://github.com/sourav-dhar/serve-glm-5-2/actions/runs/47287962352/job/144889137703) |
+| `diff-cover` | seven changed lines with no test (0% on the planted file) | [failing run](https://github.com/sourav-dhar/serve-glm-5-2/actions/runs/47287962352/job/144889137786) |
+| `gitleaks` | a fake API key in a test file (rule `generic-api-key`) | [failing run](https://github.com/sourav-dhar/serve-glm-5-2/actions/runs/47287962352/job/144889137507) |
+| `scrub-guard` | the sentinel variable plus a planted sentinel string in a doc | [failing run](https://github.com/sourav-dhar/serve-glm-5-2/actions/runs/47287962352/job/144889137615) |
+| `pr-text-scan` | the sentinel in the PR title (`FAIL title: banned name 'sentinel'`, no text echoed) | [failing run](https://github.com/sourav-dhar/serve-glm-5-2/actions/runs/47287962319/job/144889137288) |
+| `windows` | not planted: it passed on the proof run; a Windows-only failure has not been provoked |  |
+| `compose-smoke` | not planted: it passed on the proof run; a broken route has not been provoked |  |
+| `promtool` | a parse error in an alert expression | [failing run](https://github.com/sourav-dhar/serve-glm-5-2/actions/runs/47287962352/job/144889137677) |
+| `kubeconform` | an unknown field (`replicaz`) in a Deployment under `-strict` | [failing run](https://github.com/sourav-dhar/serve-glm-5-2/actions/runs/47287962352/job/144889137672) |
+| `link-check` | not planted: informational and non-blocking by design |  |
+| `review-record` | an empty "Independent review" section on a `major` PR | [failing run](https://github.com/sourav-dhar/serve-glm-5-2/actions/runs/47287962422/job/144889185957) |
 
 ## Not in CI
 
