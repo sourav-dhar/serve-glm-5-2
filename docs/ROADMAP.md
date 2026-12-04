@@ -12,7 +12,7 @@ This is the single source of truth for the plan and progress. One work package (
 
 | WP | Title | Phase | Est. cost | Status | Issue / PR | Session note |
 |---|---|---|---|---|---|---|
-| WP-01 | Provenance, scrub, governance files | A | $0 | in-review | #8 | `docs/sessions/2026-12-04-WP-01.md` |
+| WP-01 | Provenance, scrub, governance files | A | $0 | done | #8 / PR #54 | `docs/sessions/2026-12-04-WP-01.md` |
 | WP-02 | CI and mechanical gates | A | $0 | todo | #9 | |
 | WP-03 | Study design v2, FACTS and SPEC reconciliation | A | $0 | todo | #10 | |
 | WP-04 | Streaming correctness and full-SLO accounting | A | $0 | todo | #11 | |
@@ -400,7 +400,7 @@ Every study runs on paired seeds in randomized order, with replicates as fresh e
 
 - **After WP-01/02:**
   - CI is green on Linux and Windows.
-  - the private reference folder is git-ignored; the scrub guard and gitleaks pass.
+  - the private reference folder is excluded locally (`.git/info/exclude`); the scrub guard and gitleaks pass.
   - `gh issue list` shows the 6 parents plus their sub-issues.
 - **Each WP:** acceptance evidence in the PR, required checks green, review record present.
 - **Each paid WP:** a preflight receipt, the billed amount (billing report or CALC), a ledger row, and shutdown proof.

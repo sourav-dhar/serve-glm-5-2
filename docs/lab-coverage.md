@@ -173,7 +173,7 @@ At the end of every WP session, in the same PR: set the status of each row the W
 | L-83 | Prefill decision rule: compare short-request p99 and long-request completion, and pick a budget only if both classes meet targets. | 18 | Proxy: done; GLM-scale: parked | todo |
 | L-84 | Prefix reuse: cache off/on across 0%, 50% and 90% shared-prefix traffic, controlling warm state. | 19 | Proxy: done; GLM-scale: parked | todo |
 | L-85 | Prefix reuse reporting: hit rate, prefill time and useful tokens/$ by cohort, with distinct prompts as the zero-reuse control. | 19 | Proxy: done; GLM-scale: parked | todo |
-| L-86 | KV precision: with FP8 weights fixed, compare FP8 KV against a verified higher-precision KV path on the same GPU and backend, if supported. | 20 | Proxy: BF16-weight analogue (PROXY), FP8 vs BF16 KV; the FP8-weights version exists only at GLM scale (parked). See Gap 9 | todo |
+| L-86 | KV precision: with FP8 weights fixed, compare FP8 KV against a verified higher-precision KV path on the same GPU and backend, if supported. | 20 | Proxy: BF16-weight analogue (PROXY), FP8 vs BF16 KV; the FP8-weights version on the primary proxy does not exist; the secondary proxy (Qwen3.6 FP8, hybrid linear attention) is not representative for KV results, and the GLM-scale version is parked. See Gap 9 | todo |
 | L-87 | KV precision measures: cache capacity, max passing load, retrieval accuracy by context length and peak HBM; an unsupported pairing is a compatibility result. | 20 | Proxy: done; GLM-scale: parked | todo |
 | L-88 | Weight precision: rerun FP8 as control on the same B200 node and compare expert-only NVFP4 at equal TP, KV dtype and context, recording quantized modules and the parent checkpoint. | 21 | Proxy: Qwen FP8 vs mixed-precision NVFP4 with a BF16 parent (PROXY), not expert-only NVFP4 against a native-FP8 parent; GLM-scale parked. See Gap 9 | todo |
 | L-89 | Weight precision quality: held-out exact-answer tasks, long-context retrieval and reasoning-output validity on identical prompts. | 10, 21 | Proxy-done (Qwen); GLM-scale parked | todo |
@@ -194,7 +194,7 @@ At the end of every WP session, in the same PR: set the status of each row the W
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
 | L-96 | Open one issue per engineering decision and tie each branch and PR to its issue. | 01, 02 | Done | in-progress |
-| L-97 | The six planned issues exist with the planned titles (see rows below); labels, milestones and WP sub-issues are created by WP-01. | 01 | Done | in-progress |
+| L-97 | The six planned issues exist with the planned titles (see rows below); labels, milestones and WP sub-issues are created by WP-01. | 01 | Done | done |
 | L-98 | Each PR includes a reproduction command, expected behavior, actual evidence and limitations. | 02 | Done | todo |
 | L-99 | Squash-merge focused changes after applicable checks pass. | 02 | Done | todo |
 | L-100 | Use draft PRs for incomplete experiments. | 02 | Done | todo |
@@ -250,7 +250,7 @@ Source: the findings in the 'Starting point' table of `docs/research-plan.md`, s
 | D-21 | Metric names are unverified against a real vLLM /metrics snapshot (gpu_cache_usage_perc vs kv_cache_usage_perc across dashboards, KEDA, alerts and docs). | 09 | todo |
 | D-22 | Mock-engine results are not labelled as protocol checks, so they could be read as performance evidence. | 03, 12 | todo |
 | D-23 | Docs, website and portfolio claims are not linked to a raw experiment and commit. | 03, 26, 29 | todo |
-| D-24 | Every prompt is built from the same repeated filler sentence (harness/load_client.py:32-49), so prefix-cache gains are hidden and there is no distinct-prompt control. | 05, 19 | todo |
+| D-24 | Every prompt is built from the same repeated filler sentence (harness/load_client.py:32-49), so prefix-cache results are confounded (every request shares one prefix) and there is no distinct-prompt control. | 05, 19 | todo |
 | D-25 | Prompt length is approximated at 0.75 words per token (harness/load_client.py:45), not verified with the model's tokenizer and chat template. | 05 | todo |
 | D-26 | Values are rounded before the pass/fail check (harness/metrics.py:100-101 feed _slo_met at lines 118-126), so 0.9499 can pass as 0.95. | 04 | todo |
 | D-27 | Output tokens are counted as one per SSE delta (harness/load_client.py:115), which is wrong when one chunk carries several tokens (MTP). | 04 | todo |
@@ -289,7 +289,7 @@ Decision issues are tracked on GitHub: gap 1 idle scale-down `#50`, gap 2 endpoi
 
 | Part | Rows | todo | in-progress | done | proxy-done | parked | blocked |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| L (private plan) | 112 | 110 | 2 | 0 | 0 | 0 | 0 |
+| L (private plan) | 112 | 110 | 1 | 1 | 0 | 0 | 0 |
 | D (starter defects) | 28 | 28 | 0 | 0 | 0 | 0 | 0 |
 | X (beyond plan) | 5 | 5 | 0 | 0 | 0 | 0 | 0 |
-| Total | 145 | 143 | 2 | 0 | 0 | 0 | 0 |
+| Total | 145 | 143 | 1 | 1 | 0 | 0 | 0 |

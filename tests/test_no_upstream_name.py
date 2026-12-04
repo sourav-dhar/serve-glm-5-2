@@ -82,9 +82,18 @@ def test_clean_file_has_no_hits(tmp_path: Path) -> None:
 
 def test_file_name_is_checked(tmp_path: Path) -> None:
     (tmp_path / "sentinelprobe-notes.md").write_text("clean\n", encoding="utf-8")
-    assert _hits(tmp_path, ["sentinelprobe-notes.md"]) == [
-        "sentinelprobe-notes.md: banned name 'sentinel' (file name)"
-    ]
+    hits = _hits(tmp_path, ["sentinelprobe-notes.md"])
+    assert len(hits) == 1 and hits[0].endswith("banned name 'sentinel' (file name)")
+
+
+def test_a_path_containing_the_name_is_redacted_in_every_report(tmp_path: Path) -> None:
+    """CI logs are public: when the name is in the path, the path itself must not be printed."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "sentinelprobe-notes.md").write_text("sentinelprobe\n", encoding="utf-8")
+    hits = _hits(tmp_path, ["docs/sentinelprobe-notes.md"])
+    assert len(hits) == 2  # file name and content
+    assert all("sentinel" not in h.lower().replace("'sentinel'", "") for h in hits)
+    assert all("redacted" in h for h in hits)
 
 
 def test_utf16_text_is_caught(tmp_path: Path) -> None:
@@ -142,3 +151,19 @@ def test_exact_mode_ignores_loose_wording_but_catches_the_exact_form(tmp_path: P
     assert _hits(tmp_path, ["ignore.txt"], banned=(exact,)) == [
         "ignore.txt:2: banned name 'folder'"
     ]
+
+
+def test_fullwidth_letters_are_caught(tmp_path: Path) -> None:
+    (tmp_path / "f.md").write_text("\uff53\uff45\uff4e\uff54\uff49\uff4e\uff45\uff4c probe\n", encoding="utf-8")
+    assert len(_hits(tmp_path, ["f.md"])) == 1
+
+
+def test_bom_prefixed_file_that_is_not_utf16_is_still_scanned(tmp_path: Path) -> None:
+    (tmp_path / "b.bin").write_bytes(b"\xff\xfe" + b"plain sentinelprobe text\n")
+    assert len(_hits(tmp_path, ["b.bin"])) == 1
+
+
+def test_oversized_file_fails_loudly_instead_of_being_skipped(tmp_path: Path) -> None:
+    (tmp_path / "big.bin").write_bytes(b"x" * 2048)
+    hits = find_matches(["big.bin"], root=tmp_path, banned=(SENTINEL,), max_bytes=1024)
+    assert hits == ["big.bin: not scanned, larger than 1024 bytes; raise MAX_BYTES or exclude the file"]

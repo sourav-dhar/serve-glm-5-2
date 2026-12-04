@@ -7,7 +7,12 @@ inside the name. "Exact" mode only lowercases (used for a folder name whose
 loose wording, e.g. a public title, is legitimate). Both modes look through HTML
 entities, percent-encoding, UTF-16 and gzip, and compare sliding windows.
 
-Reports contain a label, a path and a line number, never the matched text.
+Reports contain a label, a path and a line number, never the matched text. When
+the name is in the path itself, the path is replaced by a short digest too.
+
+Known limits (not detected): base64 and data URIs, deflated zip containers
+(.docx, .pptx, .epub), double encodings, JSON \\uXXXX escapes and look-alike
+(homoglyph) letters. Fullwidth and other compatibility forms are normalised.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import html
 import os
 import re
 import subprocess
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,6 +83,7 @@ def _contains(banned: Banned, normalised: str) -> bool:
 
 def _views(banned: Banned, text: str) -> list[str]:
     """Prepared variants of one piece of text: as-is, HTML-unescaped, percent-decoded."""
+    text = unicodedata.normalize("NFKC", text)
     forms = {text, html.unescape(text), urllib.parse.unquote(text)}
     forms.add(urllib.parse.unquote(html.unescape(text)))
     return [banned.prep(f) for f in forms]
@@ -86,23 +93,35 @@ def text_matches(banned: Banned, text: str) -> bool:
     return any(_contains(banned, v) for v in _views(banned, text))
 
 
-def _decode(data: bytes) -> str:
+def _decode(data: bytes) -> list[str]:
+    """Every plausible reading of the bytes; a file with a UTF-16 BOM may not be UTF-16."""
+    out = [data.decode("utf-8", "replace")]
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16", "replace")
+        out.append(data.decode("utf-16", "replace"))
     if b"\0" in data[:8192]:
         # BOM-less UTF-16 or a binary blob: drop the NULs and read the rest as Latin-1.
-        return data.replace(b"\0", b"").decode("latin-1")
-    return data.decode("utf-8", "replace")
+        out.append(data.replace(b"\0", b"").decode("latin-1"))
+    return out
 
 
 def _payloads(data: bytes) -> list[str]:
-    out = [_decode(data)]
+    out = _decode(data)
     if data[:2] == b"\x1f\x8b":
         try:
-            out.append(_decode(gzip.decompress(data)))
+            out.extend(_decode(gzip.decompress(data)))
         except (OSError, EOFError):
             pass
     return out
+
+
+MAX_BYTES = 8 * 1024 * 1024  # the sliding-window hash costs about 1 s per MB of binary
+
+
+def _shown(rel: str, banned: tuple[Banned, ...]) -> str:
+    """The path to print: redacted if the path itself contains a banned name."""
+    if any(text_matches(b, rel) for b in banned):
+        return f"<path redacted sha256:{hashlib.sha256(rel.encode()).hexdigest()[:12]}>"
+    return rel
 
 
 def candidate_files(root: Path) -> list[str]:
@@ -116,7 +135,12 @@ def candidate_files(root: Path) -> list[str]:
     return sorted({p for p in out.decode("utf-8").split("\0") if p})
 
 
-def find_matches(paths: list[str], root: Path, banned: tuple[Banned, ...] = BANNED) -> list[str]:
+def find_matches(
+    paths: list[str],
+    root: Path,
+    banned: tuple[Banned, ...] = BANNED,
+    max_bytes: int = MAX_BYTES,
+) -> list[str]:
     """Return one report per banned name found in a file name, symlink target or content."""
     hits: list[str] = []
     for rel in paths:
@@ -124,16 +148,20 @@ def find_matches(paths: list[str], root: Path, banned: tuple[Banned, ...] = BANN
         if not active:
             continue
         path = root / rel
+        shown = _shown(rel, banned)
         for b in active:
             if text_matches(b, rel):
-                hits.append(f"{rel}: banned name '{b.label}' (file name)")
+                hits.append(f"{shown}: banned name '{b.label}' (file name)")
         if path.is_symlink():
             target = os.readlink(path)
             for b in active:
                 if text_matches(b, target):
-                    hits.append(f"{rel}: banned name '{b.label}' (symlink target)")
+                    hits.append(f"{shown}: banned name '{b.label}' (symlink target)")
             continue
         if not path.is_file():
+            continue
+        if path.stat().st_size > max_bytes:
+            hits.append(f"{shown}: not scanned, larger than {max_bytes} bytes; raise MAX_BYTES or exclude the file")
             continue
         payloads = _payloads(path.read_bytes())
         for b in active:
@@ -147,5 +175,5 @@ def find_matches(paths: list[str], root: Path, banned: tuple[Banned, ...] = BANN
             ]
             where = f":{lines[0]}" if lines else ""
             note = "" if lines else " (split across lines)"
-            hits.append(f"{rel}{where}: banned name '{b.label}'{note}")
+            hits.append(f"{shown}{where}: banned name '{b.label}'{note}")
     return hits
