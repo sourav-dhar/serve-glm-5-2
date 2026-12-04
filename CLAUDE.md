@@ -51,7 +51,7 @@ Continuity must live in the repo, because the user works on both a Mac and a Win
 - **Paid GPU runs.** Nothing that bills a GPU starts unless all five hold:
   1. `make preflight` passes. It checks the live price, the asserted Modal workspace and profile, the quota, a max bill no larger than the remaining credit, the Modal-side `timeout`, and the stop conditions.
   2. The run has been rehearsed on a cheaper tier.
-  3. The study's preregistration under `docs/prereg/` is frozen and its hash is recorded in the manifest.
+  3. The study's preregistration under `docs/prereg/` is frozen and its hash is recorded in the manifest. A paid run that is not a study (the kill-path test, the rehearsal, anchor preparation) has no hypothesis to preregister: a frozen run plan under `docs/prereg/run-plans/` (script, settings, stop conditions, cost cap, committed before the run) takes its place, with its SHA-256 recorded in the same manifest field (decided 2026-12-04).
   4. The run script has had an independent review.
   5. **The user has said "go" in this session.** Approval does not carry over between sessions.
   - Budget is **at most $30 per Modal account per month**, about $100 in total (see ROADMAP).
