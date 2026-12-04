@@ -56,8 +56,8 @@ def test_is_good_requires_success_and_both_bounds():
     slow_e2e = RequestRecord(ttft_s=0.5, e2e_s=25.0, output_tokens=256, status=200, success=True)
     failed = RequestRecord(ttft_s=None, e2e_s=None, output_tokens=0, status=500, success=False)
     assert is_good(good, slo) is True
-    assert is_good(slow_ttft, slo) is False   # first token too late
-    assert is_good(slow_e2e, slo) is False    # finished too late
+    assert is_good(slow_ttft, slo) is False  # first token too late
+    assert is_good(slow_e2e, slo) is False  # finished too late
     assert is_good(failed, slo) is False
 
 
@@ -66,15 +66,19 @@ def test_summarize_goodput_and_success_on_fixture():
     # 8 good, 1 slow (success but misses the latency bound), 1 hard failure.
     records = []
     for _ in range(8):
-        records.append(RequestRecord(ttft_s=0.4, e2e_s=4.0, output_tokens=256, status=200, success=True))
-    records.append(RequestRecord(ttft_s=0.4, e2e_s=25.0, output_tokens=256, status=200, success=True))
+        records.append(
+            RequestRecord(ttft_s=0.4, e2e_s=4.0, output_tokens=256, status=200, success=True)
+        )
+    records.append(
+        RequestRecord(ttft_s=0.4, e2e_s=25.0, output_tokens=256, status=200, success=True)
+    )
     records.append(RequestRecord(ttft_s=None, e2e_s=None, output_tokens=0, status=0, success=False))
 
     s = summarize(records, slo, duration_s=10.0)
     assert s["offered"] == 10
-    assert s["completed"] == 9          # nine returned a valid response
-    assert s["good"] == 8               # eight met both bounds
-    assert s["success_rate"] == 0.9     # 9 / 10
+    assert s["completed"] == 9  # nine returned a valid response
+    assert s["good"] == 8  # eight met both bounds
+    assert s["success_rate"] == 0.9  # 9 / 10
     assert s["goodput_fraction"] == 0.8  # 8 / 10
     # Throughput divides completed output tokens by the wall time.
     assert s["output_tokens_per_s"] == round(9 * 256 / 10.0, 2)

@@ -1,0 +1,56 @@
+# Required check `review-record`: a PR labelled `major` must have a filled
+# "Independent review" section in its body (CLAUDE.md, Independent review). It reruns
+# whenever the body is edited or a label changes.
+#
+# The `label` job applies the path labeler first, so a PR that touches a major path
+# cannot slip through before the label exists. PR text and labels reach the script
+# through env: only; trigger is pull_request, token is read-only for the check job.
+name: review-record
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, labeled, unlabeled, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-record-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_FROZEN: "1"
+
+jobs:
+  label:
+    name: label
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/labeler.yml
+
+  review-record:
+    name: review-record
+    needs: label
+    # Run even if labelling failed (for example a fork PR with a read-only token), so a
+    # skipped job can never satisfy the required check.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PR_BODY: ${{ github.event.pull_request.body }}
+      PR_LABELS: ${{ needs.label.outputs.all_labels || join(github.event.pull_request.labels.*.name, ',') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install
+        run: uv sync --extra dev --extra gateway --extra harness
+      - name: Check the Independent review section
+        run: uv run --no-sync python tools/check_review_record.py

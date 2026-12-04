@@ -32,6 +32,12 @@ dev = [
   "pytest>=8.3,<9.0",
   "pytest-asyncio>=0.24,<1.0",
   "anyio>=4.6,<5.0",
+  "ruff>=0.8,<1.0",
+  "mypy>=1.13,<2.0",
+  "diff-cover>=9.2,<10.0",
+  "pytest-cov>=6.0,<8.0",
+  "coverage[toml]>=7.6,<8.0",
+  "types-PyYAML>=6.0,<7.0",
 ]
 
 [tool.setuptools]
@@ -40,6 +46,49 @@ packages = ["gateway", "harness", "analysis"]
 # Run the test suite from the repo root; the packages import each other by
 # top-level name (gateway, harness, analysis), so put the root on the path.
 [tool.pytest.ini_options]
-pythonpath = ["."]
+pythonpath = [".", "tools"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+# Relies on ruff's default respect-gitignore, which also skips .venv and any folder listed in
+# .git/info/exclude (the machine-local private folder). Do not name that folder here.
+extend-exclude = ["*.egg-info"]
+
+[tool.ruff.format]
+# ruff 0.17 also formats Python code blocks in Markdown; the docs keep their own style.
+exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "C4"]
+# Line length is the formatter's job; the remaining long lines are strings and comments in
+# starter code and the digest matcher's report messages.
+ignore = ["E501"]
+
+# Starter code: changing these would alter behaviour or tracebacks, so they are left alone.
+[tool.ruff.lint.per-file-ignores]
+"gateway/app.py" = ["C408"]  # dict(...) call kept as is
+"tests/test_gateway.py" = ["C408"]  # dict(...) call kept as is
+"gateway/shed.py" = ["B904"]  # raise inside except without `from`; would change the traceback
+
+[tool.ruff.lint.isort]
+known-first-party = ["gateway", "harness", "analysis"]
+
+[tool.mypy]
+# numpy 2.x stubs use `type` statements, which mypy rejects with python_version below 3.12.
+# CI type-checks on 3.12; the runtime floor stays 3.10 (requires-python).
+python_version = "3.12"
+files = ["gateway", "harness", "analysis", "tools", "tests"]
+mypy_path = ["tools"]
+exclude = ["^\\.venv/", "^build/"]
+ignore_missing_imports = true
+show_error_codes = true
+no_error_summary = true
+warn_unused_configs = true
+
+# New modules are strict from their first commit; legacy modules are held by tools/mypy_ratchet.py.
+[[tool.mypy.overrides]]
+module = ["guard_names", "mypy_ratchet", "coverage_ratchet", "scan_pr_text", "check_review_record"]
+strict = true

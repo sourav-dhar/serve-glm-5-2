@@ -23,7 +23,6 @@ import asyncio
 import json
 import time
 from dataclasses import dataclass
-from typing import List, Optional
 
 import httpx
 
@@ -43,7 +42,7 @@ def make_prompt(prompt_tokens: int) -> str:
     approximate; see the module docstring.
     """
     target_words = max(4, int(prompt_tokens * 0.75))
-    words: List[str] = []
+    words: list[str] = []
     while len(words) < target_words:
         words.extend(_FILLER.split())
     return " ".join(words[:target_words])
@@ -52,7 +51,7 @@ def make_prompt(prompt_tokens: int) -> str:
 @dataclass
 class RequestSpec:
     base_url: str
-    api_key: Optional[str]
+    api_key: str | None
     model: str
     prompt_tokens: int
     output_tokens: int
@@ -74,29 +73,38 @@ async def one_request(client: httpx.AsyncClient, spec: RequestSpec) -> RequestRe
 
     url = spec.base_url.rstrip("/") + "/chat/completions"
     start = time.perf_counter()
-    first_at: Optional[float] = None
-    last_at: Optional[float] = None
-    itl: List[float] = []
+    first_at: float | None = None
+    last_at: float | None = None
+    itl: list[float] = []
     output_tokens = 0
 
     try:
-        async with client.stream("POST", url, json=payload, headers=headers, timeout=spec.timeout_s) as resp:
+        async with client.stream(
+            "POST", url, json=payload, headers=headers, timeout=spec.timeout_s
+        ) as resp:
             if resp.status_code == 429:
                 await resp.aread()
                 return RequestRecord(
-                    ttft_s=None, e2e_s=None, output_tokens=0,
-                    status=429, success=False, shed=True,
+                    ttft_s=None,
+                    e2e_s=None,
+                    output_tokens=0,
+                    status=429,
+                    success=False,
+                    shed=True,
                 )
             if resp.status_code >= 400:
                 await resp.aread()
                 return RequestRecord(
-                    ttft_s=None, e2e_s=None, output_tokens=0,
-                    status=resp.status_code, success=False,
+                    ttft_s=None,
+                    e2e_s=None,
+                    output_tokens=0,
+                    status=resp.status_code,
+                    success=False,
                 )
             async for line in resp.aiter_lines():
                 if not line or not line.startswith("data:"):
                     continue
-                data = line[len("data:"):].strip()
+                data = line[len("data:") :].strip()
                 if data == "[DONE]":
                     break
                 now = time.perf_counter()
@@ -115,15 +123,22 @@ async def one_request(client: httpx.AsyncClient, spec: RequestSpec) -> RequestRe
                 output_tokens += 1
     except (httpx.HTTPError, asyncio.TimeoutError):
         return RequestRecord(
-            ttft_s=None, e2e_s=None, output_tokens=output_tokens,
-            status=0, success=False,
+            ttft_s=None,
+            e2e_s=None,
+            output_tokens=output_tokens,
+            status=0,
+            success=False,
         )
 
     end = time.perf_counter()
     if first_at is None:
         # Connected, returned 200, but streamed no content. Treat as a failure.
         return RequestRecord(
-            ttft_s=None, e2e_s=None, output_tokens=0, status=200, success=False,
+            ttft_s=None,
+            e2e_s=None,
+            output_tokens=0,
+            status=200,
+            success=False,
         )
     return RequestRecord(
         ttft_s=first_at - start,
@@ -150,7 +165,7 @@ async def run_level(
     *,
     concurrency: int,
     num_requests: int,
-) -> tuple[List[RequestRecord], float]:
+) -> tuple[list[RequestRecord], float]:
     """Fire ``num_requests`` at a fixed ``concurrency`` and return records + wall time.
 
     A semaphore holds the number of in-flight requests at ``concurrency``. The wall
@@ -158,9 +173,10 @@ async def run_level(
     what the throughput rates in ``summarize`` divide by.
     """
     sem = asyncio.Semaphore(concurrency)
-    records: List[RequestRecord] = []
+    records: list[RequestRecord] = []
 
     async with httpx.AsyncClient() as client:
+
         async def worker() -> None:
             async with sem:
                 rec = await one_request(client, spec)

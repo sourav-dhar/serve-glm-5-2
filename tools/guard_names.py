@@ -17,6 +17,7 @@ Known limits (not detected): base64 and data URIs, deflated zip containers
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import html
@@ -25,6 +26,7 @@ import re
 import subprocess
 import unicodedata
 import urllib.parse
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -52,7 +54,11 @@ def make_banned(
 ) -> Banned:
     prepared = plain.lower() if exact else normalise(plain)
     return Banned(
-        label, hashlib.sha256(prepared.encode()).hexdigest(), len(prepared), frozenset(allowed), exact
+        label,
+        hashlib.sha256(prepared.encode()).hexdigest(),
+        len(prepared),
+        frozenset(allowed),
+        exact,
     )
 
 
@@ -70,6 +76,25 @@ PRIVATE_FOLDER = Banned(
     exact=True,
 )
 BANNED = (PUBLISHER, PRIVATE_FOLDER)
+
+SENTINEL_ENV = "SCRUB_EXTRA_SENTINEL"
+
+
+def banned_with_env_sentinel(
+    base: tuple[Banned, ...] = BANNED, environ: Mapping[str, str] | None = None
+) -> tuple[Banned, ...]:
+    """`base` plus the plain string in $SCRUB_EXTRA_SENTINEL, if set (CI proof runs only).
+
+    The sentinel is matched like any banned name (case, separators and encodings ignored).
+    A sentinel with no letters or digits would match everything, so it is rejected.
+    """
+    env = os.environ if environ is None else environ
+    raw = env.get(SENTINEL_ENV, "").strip()
+    if not raw:
+        return base
+    if not normalise(raw):
+        raise ValueError(f"{SENTINEL_ENV} must contain at least one letter or digit")
+    return (*base, make_banned("sentinel", raw))
 
 
 def _contains(banned: Banned, normalised: str) -> bool:
@@ -107,10 +132,8 @@ def _decode(data: bytes) -> list[str]:
 def _payloads(data: bytes) -> list[str]:
     out = _decode(data)
     if data[:2] == b"\x1f\x8b":
-        try:
+        with contextlib.suppress(OSError, EOFError):
             out.extend(_decode(gzip.decompress(data)))
-        except (OSError, EOFError):
-            pass
     return out
 
 
@@ -161,7 +184,9 @@ def find_matches(
         if not path.is_file():
             continue
         if path.stat().st_size > max_bytes:
-            hits.append(f"{shown}: not scanned, larger than {max_bytes} bytes; raise MAX_BYTES or exclude the file")
+            hits.append(
+                f"{shown}: not scanned, larger than {max_bytes} bytes; raise MAX_BYTES or exclude the file"
+            )
             continue
         payloads = _payloads(path.read_bytes())
         for b in active:

@@ -1,0 +1,15 @@
+# gitleaks config for the gitleaks CI job (full-history scan).
+# Default rules stay on. The only allowance is the documented, non-secret demo keys
+# used by the local docker-compose stack and the unit tests. Anything else that looks
+# like a secret, including a planted fake one, fails the job.
+title = "serve-glm-5-2 gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Demo API keys for the local mock stack and tests (not secrets)"
+regexTarget = "match"
+regexes = [
+  '''sk-(local|test)\b''',
+]

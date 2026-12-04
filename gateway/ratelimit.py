@@ -17,7 +17,6 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from threading import Lock
-from typing import Dict
 
 
 @dataclass
@@ -37,7 +36,7 @@ class RateLimiter:
         self.rate = float(rate_per_sec)
         self.burst = int(burst)
         self._clock = clock
-        self._buckets: Dict[str, _Bucket] = {}
+        self._buckets: dict[str, _Bucket] = {}
         self._lock = Lock()
 
     def _refill(self, bucket: _Bucket, now: float) -> None:

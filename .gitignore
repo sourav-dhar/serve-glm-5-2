@@ -11,6 +11,10 @@ env/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+coverage.json
+coverage.xml
+htmlcov/
 
 # Secrets — never commit these
 .env
@@ -19,9 +23,6 @@ env/
 *.key
 kubeconfig
 *.kubeconfig
-
-# uv resolves a lock on every `uv run`. Ignored until WP-02 adds the dev tooling and commits the lock.
-uv.lock
 
 # Load-test output (regenerate on each run; do not commit measured numbers)
 loadtest/report/*.json

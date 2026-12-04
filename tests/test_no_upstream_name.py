@@ -6,7 +6,7 @@
 2. The private reference plan's folder name appears nowhere in public files,
    LICENSE included. It is excluded per machine through .git/info/exclude.
 
-The names are stored only as SHA-256 digests (see tests/guard_names.py), so this
+The names are stored only as SHA-256 digests (see tools/guard_names.py), so this
 file and the helper stay clean, and a failure reports label, path and line only,
 never the offending text (CI logs of a public repo are public).
 
@@ -19,10 +19,12 @@ import gzip
 import os
 from pathlib import Path
 
+import pytest
 from guard_names import (
     BANNED,
     PRIVATE_FOLDER,
     PUBLISHER,
+    banned_with_env_sentinel,
     candidate_files,
     find_matches,
     make_banned,
@@ -41,7 +43,9 @@ def _hits(tmp_path: Path, names: list[str], banned=(SENTINEL,)) -> list[str]:
 
 
 def test_banned_names_absent_from_publishable_files() -> None:
-    hits = find_matches(candidate_files(REPO_ROOT), root=REPO_ROOT, banned=BANNED)
+    # SCRUB_EXTRA_SENTINEL lets the CI proof job plant a harmless string and watch this fail.
+    banned = banned_with_env_sentinel(BANNED)
+    hits = find_matches(candidate_files(REPO_ROOT), root=REPO_ROOT, banned=banned)
     assert not hits, "banned name in publishable files:\n" + "\n".join(hits)
 
 
@@ -54,6 +58,45 @@ def test_license_keeps_original_notice() -> None:
 def test_private_folder_name_is_banned_even_in_license() -> None:
     assert PRIVATE_FOLDER.allowed_files == frozenset()
     assert PUBLISHER.allowed_files == frozenset({"LICENSE"})
+
+
+# --- the SCRUB_EXTRA_SENTINEL hook --------------------------------------------
+
+
+def test_env_sentinel_unset_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SCRUB_EXTRA_SENTINEL", raising=False)
+    assert banned_with_env_sentinel(BANNED) == BANNED
+    monkeypatch.setenv("SCRUB_EXTRA_SENTINEL", "   ")
+    assert banned_with_env_sentinel(BANNED) == BANNED
+
+
+def test_env_sentinel_is_added_as_a_banned_plain_string(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("SCRUB_EXTRA_SENTINEL", "sentinelprobe")
+    banned = banned_with_env_sentinel(())
+    (tmp_path / "planted.md").write_text("see SENTINEL-Probe here\n", encoding="utf-8")
+    (tmp_path / "clean.md").write_text("nothing\n", encoding="utf-8")
+    assert find_matches(["planted.md", "clean.md"], root=tmp_path, banned=banned) == [
+        "planted.md:1: banned name 'sentinel'"
+    ]
+
+
+def test_env_sentinel_with_no_letters_or_digits_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SCRUB_EXTRA_SENTINEL", "---")
+    with pytest.raises(ValueError):
+        banned_with_env_sentinel(())
+
+
+def test_real_tree_check_fails_when_the_env_sentinel_is_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SCRUB_EXTRA_SENTINEL", "pytest")  # certainly present in this repo
+    with pytest.raises(AssertionError) as exc:
+        test_banned_names_absent_from_publishable_files()
+    assert "banned name 'sentinel'" in str(exc.value)
 
 
 # --- meta-tests: the matcher itself --------------------------------------------
@@ -154,7 +197,9 @@ def test_exact_mode_ignores_loose_wording_but_catches_the_exact_form(tmp_path: P
 
 
 def test_fullwidth_letters_are_caught(tmp_path: Path) -> None:
-    (tmp_path / "f.md").write_text("\uff53\uff45\uff4e\uff54\uff49\uff4e\uff45\uff4c probe\n", encoding="utf-8")
+    (tmp_path / "f.md").write_text(
+        "\uff53\uff45\uff4e\uff54\uff49\uff4e\uff45\uff4c probe\n", encoding="utf-8"
+    )
     assert len(_hits(tmp_path, ["f.md"])) == 1
 
 
@@ -166,4 +211,6 @@ def test_bom_prefixed_file_that_is_not_utf16_is_still_scanned(tmp_path: Path) ->
 def test_oversized_file_fails_loudly_instead_of_being_skipped(tmp_path: Path) -> None:
     (tmp_path / "big.bin").write_bytes(b"x" * 2048)
     hits = find_matches(["big.bin"], root=tmp_path, banned=(SENTINEL,), max_bytes=1024)
-    assert hits == ["big.bin: not scanned, larger than 1024 bytes; raise MAX_BYTES or exclude the file"]
+    assert hits == [
+        "big.bin: not scanned, larger than 1024 bytes; raise MAX_BYTES or exclude the file"
+    ]

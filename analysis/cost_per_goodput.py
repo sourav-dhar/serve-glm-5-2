@@ -82,20 +82,26 @@ def main(argv=None) -> int:
 
     print("Cost per 1M good output tokens")
     print(f"  operating point:        {concurrency} concurrent (highest SLO-met level)")
-    print(f"  goodput:                {good_rate:.1f} tokens/s  ({good_tokens_per_hour/1e6:.2f} M tokens/hour)")
+    print(
+        f"  goodput:                {good_rate:.1f} tokens/s  ({good_tokens_per_hour / 1e6:.2f} M tokens/hour)"
+    )
     print(f"  node cost:              ${node_usd_per_hour:.2f} / hour  (your input)")
     print(f"  self-hosted (MEASURE):  ${self_hosted_usd_per_1m:.2f} / 1M good output tokens")
     print()
     print("Hosted GLM-5.2 output price (REF, FACTS §1.2):")
     print(f"  median:                 ${HOSTED_OUTPUT_MEDIAN_USD_PER_1M:.2f} / 1M")
-    print(f"  across providers:       ${HOSTED_OUTPUT_RANGE_USD_PER_1M[0]:.2f} - "
-          f"${HOSTED_OUTPUT_RANGE_USD_PER_1M[1]:.2f} / 1M")
+    print(
+        f"  across providers:       ${HOSTED_OUTPUT_RANGE_USD_PER_1M[0]:.2f} - "
+        f"${HOSTED_OUTPUT_RANGE_USD_PER_1M[1]:.2f} / 1M"
+    )
     print()
     cheaper = self_hosted_usd_per_1m < HOSTED_OUTPUT_MEDIAN_USD_PER_1M
     verb = "below" if cheaper else "above"
     ratio = self_hosted_usd_per_1m / HOSTED_OUTPUT_MEDIAN_USD_PER_1M
-    print(f"Self-hosted is {verb} the hosted median ({ratio:.2f}x). "
-          "This is one operating point on one run; sweep the node cost and load to see the curve.")
+    print(
+        f"Self-hosted is {verb} the hosted median ({ratio:.2f}x). "
+        "This is one operating point on one run; sweep the node cost and load to see the curve."
+    )
     return 0
 
 

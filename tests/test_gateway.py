@@ -55,7 +55,9 @@ def test_auth_rejects_missing_and_bad_keys(monkeypatch):
         assert r.status_code == 401
         assert r.json()["error"]["type"] == "invalid_api_key"
         # Wrong key.
-        r = client.post("/v1/chat/completions", json=_BODY, headers={"Authorization": "Bearer nope"})
+        r = client.post(
+            "/v1/chat/completions", json=_BODY, headers={"Authorization": "Bearer nope"}
+        )
         assert r.status_code == 401
 
 
@@ -108,7 +110,10 @@ async def test_fallback_moves_to_the_next_pool_before_first_byte():
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "primary":
             return httpx.Response(503, text="primary down")
-        return httpx.Response(200, content=b'data: {"choices":[{"delta":{"content":"from-secondary"}}]}\n\ndata: [DONE]\n\n')
+        return httpx.Response(
+            200,
+            content=b'data: {"choices":[{"delta":{"content":"from-secondary"}}]}\n\ndata: [DONE]\n\n',
+        )
 
     transport = httpx.MockTransport(handler)
     upstreams = [

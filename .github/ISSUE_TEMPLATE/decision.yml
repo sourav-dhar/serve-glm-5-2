@@ -1,0 +1,33 @@
+name: Decision
+description: Record a decision that has to be taken (proxy choice, best k, eager vs graphs, and so on).
+title: "Decision: "
+labels: []
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: The decision to be taken, stated as a question.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options
+      description: Each option, with its cost and what it changes.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: What is known. Label every number REF, MEASURE (with run ID), CALC, MODEL or PROXY.
+    validations:
+      required: true
+  - type: textarea
+    id: decision
+    attributes:
+      label: Decision
+      description: Leave blank until decided. Then record the choice, who decided, and the date.
+    validations:
+      required: false

@@ -1,0 +1,37 @@
+# Applies the `major` label from .github/labeler.yml. This is a reusable workflow,
+# called by review-record.yml, so the label is guaranteed to be on the PR before the
+# review-record check reads it. (Labels added with the workflow token do not trigger
+# other workflows, so a separate workflow racing the check would be unreliable.)
+#
+# It runs on `pull_request` through the caller, never `pull_request_target`. Limitation:
+# a PR from a fork gets a read-only token, so it would not be labelled. This repo is
+# solo and takes no fork PRs. review-record falls back to the labels in the event
+# payload when this job fails.
+name: labeler
+
+on:
+  workflow_call:
+    outputs:
+      all_labels:
+        description: Comma-separated list of every label on the PR after labelling.
+        value: ${{ jobs.label.outputs.all_labels }}
+
+permissions:
+  contents: read
+
+jobs:
+  label:
+    name: label
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      all_labels: ${{ steps.labeler.outputs.all-labels }}
+    steps:
+      - id: labeler
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          configuration-path: .github/labeler.yml
+          sync-labels: false

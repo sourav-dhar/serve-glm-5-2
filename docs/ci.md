@@ -1,0 +1,142 @@
+# CI and mechanical gates
+
+Every gate below runs in GitHub Actions on each pull request, and the core jobs also run on pushes to `main`. Each has a local command, so a failure can be reproduced before pushing. The workflows are in `.github/workflows/`. Job names are the branch-protection contexts: renaming a job means updating the protection payload in this file.
+
+**Windows:** use `uv run`, not `make`. The `make` targets mirror the commands here, but `make` is not installed on a stock Windows machine. Line endings are LF everywhere (`.gitattributes`).
+
+Set up once, from the repository root:
+
+```bash
+uv sync --extra dev --extra gateway --extra harness
+```
+
+## Jobs
+
+| Job | What it enforces | Local command | CLAUDE.md rule it backs |
+|---|---|---|---|
+| `ruff` | Lint and formatting (`ruff check`, `ruff format --check`). | `uv run ruff check . && uv run ruff format --check .` | Hygiene from the WP-02 brief (not a named CLAUDE.md rule); keeps the tests-first definition of done readable. |
+| `mypy` | Type-error counts may not rise per module; a module absent from `.mypy-baseline.json` must have zero errors, so new modules are strict from the first commit. | `uv run python tools/mypy_ratchet.py` (`--update` rewrites the baseline) | Definition of done: "mypy is strict on new modules". |
+| `pytest` | The full suite on Ubuntu, Python 3.12, with coverage; then each package (`gateway`, `harness`, `analysis`) must stay at or above its floor in `.coverage-floors.json`. | `uv run python -m pytest -q --cov=gateway --cov=harness --cov=analysis --cov-report=json --cov-report=xml` then `uv run python tools/coverage_ratchet.py` | Definition of done: tests first, unit tests for every function, "package floors ratchet upward and never drop". |
+| `diff-cover` | At least 90% coverage on the lines a PR changes against `origin/main` (pull requests only). | `uv run python -m pytest -q --cov=gateway --cov=harness --cov=analysis --cov-report=xml` then `uv run diff-cover coverage.xml --compare-branch=origin/main --fail-under=90` | Definition of done: "at least 90% on changed lines (diff-cover)". |
+| `gitleaks` | No secret in the full git history. Default rules plus an allowance for the documented demo keys `sk-local` and `sk-test` (`.gitleaks.toml`). | `gitleaks git --redact --verbose .` | Hard rule "Secrets": gitleaks runs in CI; `.env` is never committed. |
+| `scrub-guard` | No tracked file other than `LICENSE` contains either banned name (matcher stores digests only). Invokes the WP-01 test; holds no logic of its own. | `uv run python -m pytest -q tests/test_no_upstream_name.py` | Hard rule "Never write the starter code's original publisher's name"; hard rule on the private reference folder. |
+| `pr-text-scan` | The PR title, PR body and every commit message in the PR range contain neither banned name. Reports never print the matched text. Reruns when the title or body is edited. | `PR_TITLE='...' PR_BODY='...' uv run python tools/scan_pr_text.py --range origin/main..HEAD` | The same two hard rules, for commit messages, PR text and issues. |
+| `windows` | The suite passes on `windows-latest` with plain `uv run`, no `make`. | `uv run python -m pytest -q` | Commands section: works on Windows without `make`; continuity across the Mac and Windows laptops. |
+| `compose-smoke` | The local stack builds and starts; the gateway answers `/health` and `/ready`, rejects a missing key with 401, and streams a `/v1/chat/completions` through the mock engine to `[DONE]`; Prometheus is ready. Uses the dummy key `sk-local` (workflow-level env, not a repo secret). | `docker compose -f docker-compose.yml -f .github/compose.ci.yml up --build --wait`, then `curl` the endpoints (see `compose-smoke` in `ci.yml`), then `docker compose down -v` | Definition of done: integration tests for anything that does I/O, "docker-compose in CI"; Secrets rule (no live key in CI). |
+| `promtool` | `observability/alerts.yaml` is valid alerting rules; `observability/prometheus.yml` is a valid config. `prometheus.yml` has no `rule_files` entry yet, so the rules file is checked directly; WP-13 wires `rule_files`. | `promtool check rules observability/alerts.yaml && promtool check config observability/prometheus.yml` | Definition of done: update the docs and artifacts a WP touches; production-style serving stack. |
+| `kubeconform` | `deploy/*.yaml` pass `kubeconform -strict` against Kubernetes 1.31 schemas; KServe, KEDA and Prometheus Operator CRDs have no bundled schemas and are skipped (`-ignore-missing-schemas`). `deploy/ray-serve/serve_config.yaml` is not a Kubernetes manifest and is only parsed as YAML. | `kubeconform -strict -ignore-missing-schemas -kubernetes-version 1.31.0 -summary deploy/*.yaml` | Production-style serving stack (deploy manifests stay valid); not a named rule. |
+| `link-check` | Links in `README.md` and `docs/**/*.md` resolve. Not required yet, and allowed to fail: external hosts are flaky. Excluded patterns, each with its reason, are in `.lychee.toml`. | `lychee --config .lychee.toml README.md 'docs/**/*.md'` | Public surfaces (README) stay accurate; not a named rule. |
+| `review-record` | A PR labelled `major` has a filled "Independent review" section (not empty, not the template comment, not a bare TODO). A non-major PR may say "not required (not a major PR)". Reruns on body edits and label changes. The `major` label is applied automatically from `.github/labeler.yml` (see below). | `PR_BODY="$(cat body.md)" PR_LABELS=major uv run python tools/check_review_record.py` | "Independent review (mechanical, not optional)": major PRs need a fresh Opus-xhigh review recorded in the PR. |
+| `pytest-py310` | The suite on Python 3.10, the floor in `pyproject.toml`. Informational, not required. | `uv run --python 3.10 python -m pytest -q` | Supports the `requires-python` floor. |
+
+Where each job lives: `ci.yml` has all of them except `pr-text-scan` (`pr-text-scan.yml`, which needs the `edited` event) and `review-record` (`review-record.yml`, which needs label events and runs the labeler first). The labeler is the reusable workflow `labeler.yml`: labels added with the workflow token do not trigger other workflows, so a standalone labeler would race the check. Fork PRs would not get labels (read-only token); this repo is solo.
+
+### The `major` label
+
+`.github/labeler.yml` applies `major` when a PR touches any of: `harness/protocol.py`, `harness/metrics.py`, `analysis/**`, `modal_app/**`, `studies/**`, `engine/config.py`, `README.md`, `website/**`, `deck/**`, `book/**`, `pyproject.toml`, `requirements.txt`, `uv.lock`. `deck/**` is the planned slide-deck directory (WP-30); update it, `CLAUDE.md` and `tests/test_labeler_config.py` together if the deck is named differently. A label is never removed automatically.
+
+### Pinned third-party code
+
+Every action is pinned by full commit SHA with the release tag in a trailing comment. Downloaded binaries (gitleaks, kubeconform, promtool) are pinned to a version and verified against a SHA-256 checksum recorded in the workflow. uv itself is pinned in `setup-uv`. `UV_FROZEN=1` makes CI use exactly `uv.lock`.
+
+| Pin | Version |
+|---|---|
+| `actions/checkout` | v7.0.1 |
+| `astral-sh/setup-uv` | v10.4.2 (uv 0.13.9) |
+| `actions/labeler` | v7.0.0 |
+| `lycheeverse/lychee-action` | v2.9.0 (lychee v0.24.2) |
+| gitleaks | 8.30.1 |
+| kubeconform | 0.8.0 |
+| promtool (Prometheus) | 3.16.0 |
+
+### Safety rules the workflows follow
+
+- Trigger on `pull_request`, never `pull_request_target`. Workflow-level `permissions: contents: read`; only the labeler job gets `pull-requests: write`.
+- PR titles, bodies and branch names are attacker-controlled text. They reach scripts through `env:` and are never interpolated into a `run:` block.
+- The dummy test key `TARGET_API_KEY: sk-local` is set in workflow `env`. No repo secret is used.
+- Concurrency groups cancel superseded runs on the same ref; every job has a `timeout-minutes`.
+
+## Branch protection (applied only after the owner approves)
+
+**NOT YET APPLIED.** This is the proposed payload. It is outward-facing, so it is applied only after the owner says yes. Once applied, record the date and the exact JSON used here.
+
+Proposed settings for `main`: a PR is required (no direct pushes) but no approving review is, because the repo is solo; the twelve required checks below must pass and the branch must be up to date; linear history; no force pushes or deletions. `link-check` and `pytest-py310` are not required; add `link-check` after it has been stable for a week. `enforce_admins` is false, so the owner can still bypass in an emergency.
+
+```bash
+gh api -X PUT repos/sourav-dhar/serve-glm-5-2/branches/main/protection --input - <<'JSON'
+{
+  "required_status_checks": {
+    "strict": true,
+    "contexts": [
+      "ruff",
+      "mypy",
+      "pytest",
+      "diff-cover",
+      "gitleaks",
+      "scrub-guard",
+      "pr-text-scan",
+      "windows",
+      "compose-smoke",
+      "promtool",
+      "kubeconform",
+      "review-record"
+    ]
+  },
+  "enforce_admins": false,
+  "required_pull_request_reviews": {
+    "required_approving_review_count": 0,
+    "dismiss_stale_reviews": false,
+    "require_code_owner_reviews": false
+  },
+  "restrictions": null,
+  "required_linear_history": true,
+  "allow_force_pushes": false,
+  "allow_deletions": false
+}
+JSON
+```
+
+Caveat: `diff-cover` runs on pull requests only. A required check that is skipped counts as passing, which is correct for a push to `main`, where the diff against `main` is empty.
+
+Repository settings for squash-merge only, also to be applied only after approval:
+
+```bash
+gh api -X PATCH repos/sourav-dhar/serve-glm-5-2 \
+  -F allow_squash_merge=true \
+  -F allow_merge_commit=false \
+  -F allow_rebase_merge=false \
+  -F delete_branch_on_merge=true
+```
+
+## How each gate was proven to fail
+
+Each gate is shown to fail on one planted defect on a throwaway draft PR, closed unmerged. The real banned names are never planted on a public PR (GitHub keeps PR refs and commit objects after a branch is deleted). For `scrub-guard` and `pr-text-scan` the proof is the meta-tests (the guard fails on a name planted in a `tmp_path`; `tools/scan_pr_text.py` has unit tests for a name in a title, body and commit message) or one run with the fake sentinel: set the repository variable `SCRUB_EXTRA_SENTINEL` to a made-up string such as `SCRUB_SENTINEL_TEST`, plant that string in the PR, show the job fail, then delete the variable.
+
+TODO-after-proof: fill the run links when the proof PR has run.
+
+| Job | Planted defect | Failing run |
+|---|---|---|
+| `ruff` | a lint violation | |
+| `mypy` | a rising error count in one module | |
+| `pytest` | a failing test, and a package below its coverage floor | |
+| `diff-cover` | a changed line with no test | |
+| `gitleaks` | a fake secret in a test string | |
+| `scrub-guard` | meta-test, or the sentinel variable | |
+| `pr-text-scan` | unit tests, or the sentinel variable in the title, body or a commit message | |
+| `windows` | (a path or line-ending failure, if one is found) | |
+| `compose-smoke` | a broken route or a stopped mock engine | |
+| `promtool` | a broken alert rule | |
+| `kubeconform` | a manifest YAML error | |
+| `link-check` | a dead link (informational) | |
+| `review-record` | an empty "Independent review" section on a `major` PR | |
+
+## Not in CI
+
+Machine-checkable rules that are not in WP-02, and who owns each:
+
+| Check | Owner |
+|---|---|
+| Running cookbook commands in CI (first test with the first recipe; general runner later) | WP-04, general runner WP-26 |
+| A check that no Modal image uses `add_local_dir(".")` | WP-08, with the Modal code |
+| Mutation testing (mutmut) of the metrics and statistics code | WP-11 (WP-04 runs it by hand first) |
+| The `rule_files` wiring of `observability/alerts.yaml` into `prometheus.yml` | WP-13 |

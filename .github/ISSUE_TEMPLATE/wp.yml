@@ -1,0 +1,57 @@
+name: Work package
+description: A work package (WP) from docs/ROADMAP.md. One WP per session.
+title: "WP-NN: "
+labels: []
+body:
+  - type: input
+    id: wp_number
+    attributes:
+      label: WP number
+      description: The work-package id from docs/ROADMAP.md, for example WP-07 or WP-23a.
+      placeholder: WP-07
+    validations:
+      required: true
+  - type: input
+    id: brief
+    attributes:
+      label: Brief link
+      description: Path or URL of the brief, for example docs/wp/WP-07.md. If it does not exist yet, write it from the ROADMAP entry before starting.
+      placeholder: docs/wp/WP-07.md
+    validations:
+      required: true
+  - type: dropdown
+    id: tier
+    attributes:
+      label: Tier
+      description: The compute tier the WP runs on (see docs/ROADMAP.md). Use T0 for work that needs no GPU.
+      options:
+        - T0
+        - T1
+        - T2
+        - T3
+    validations:
+      required: true
+  - type: dropdown
+    id: cost
+    attributes:
+      label: Cost
+      options:
+        - free
+        - paid
+    validations:
+      required: true
+  - type: checkboxes
+    id: needs_go
+    attributes:
+      label: Needs go
+      description: Paid GPU work only starts after the five gates in CLAUDE.md, including an explicit "go" from the owner in the session.
+      options:
+        - label: This WP bills a GPU and needs the owner's explicit "go" in the session (label `needs-go`).
+          required: false
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal and acceptance
+      description: One paragraph of goal, then the acceptance criteria from the brief.
+    validations:
+      required: false
