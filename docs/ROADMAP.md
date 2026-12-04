@@ -15,7 +15,7 @@ This is the single source of truth for the plan and progress. One work package (
 | WP-01 | Provenance, scrub, governance files | A | $0 | done | #8 / PR #54 | `docs/sessions/2026-12-04-WP-01.md` |
 | WP-02 | CI and mechanical gates | A | $0 | done | #9 / PR #55 | `docs/sessions/2026-12-04-WP-02.md` |
 | WP-03 | Study design v2, FACTS and SPEC reconciliation | A | $0 | done | #10 / PR #59 | `docs/sessions/2026-12-04-WP-03.md` |
-| WP-04 | Streaming correctness and full-SLO accounting | A | $0 | in-review | #11 / PR #69 | `docs/sessions/2026-12-04-WP-04.md` |
+| WP-04 | Streaming correctness and full-SLO accounting | A | $0 | done | #11 / PR #69 | `docs/sessions/2026-12-04-WP-04.md` |
 | WP-05 | Workload builder | A | $0 | todo | #12 | |
 | WP-06 | Load generator, runner, manifests, stop conditions | A | $0 | todo | #13 | |
 | WP-07 | Cost, budget and preflight core | A | $0 | todo | #14 | |
