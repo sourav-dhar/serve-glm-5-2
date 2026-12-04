@@ -79,3 +79,26 @@ down: ## Tear the local stack down.
 .PHONY: test
 test: ## Run the unit tests (gateway auth/429/SSE/fallback, admission control, SLO + goodput math).
 	$(PY) -m pytest -q
+
+# --- CI gates, run locally (same commands as .github/workflows/ci.yml; see docs/ci.md) -----
+.PHONY: lint
+lint: ## Ruff lint and format check (the `ruff` CI job).
+	uv run ruff check .
+	uv run ruff format --check .
+
+.PHONY: typecheck
+typecheck: ## mypy ratchet and strict check of tools/ (the `mypy` CI job; add --against origin/main on a PR).
+	uv run python tools/mypy_ratchet.py
+	uv run mypy --strict tools
+
+.PHONY: cov
+cov: ## Tests with coverage, then the per-package floors (the `pytest` CI job).
+	uv run python -m pytest -q --cov --cov-report=json --cov-report=xml
+	uv run python tools/coverage_ratchet.py
+
+.PHONY: diff-cover
+diff-cover: cov ## At least 90% coverage on changed lines vs origin/main (the `diff-cover` CI job).
+	uv run diff-cover coverage.xml --compare-branch=origin/main --fail-under=90
+
+.PHONY: ci-local
+ci-local: lint typecheck cov ## The fast local subset of the CI gates.

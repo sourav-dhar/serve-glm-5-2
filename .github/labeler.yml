@@ -1,0 +1,35 @@
+# Path labeler config (actions/labeler format). A PR that touches any of these paths
+# gets the `major` label, which makes the "Independent review" section mandatory
+# (see the review-record check). The list mirrors the "Independent review" rule in
+# CLAUDE.md; tests/test_labeler_config.py fails if a path is dropped.
+#
+# `deck/**` is the planned slide-deck directory (WP-30). Update it here, in CLAUDE.md
+# and in the test if the deck ends up in a differently named directory.
+major:
+  - changed-files:
+      - any-glob-to-any-file:
+          - harness/protocol.py
+          - harness/metrics.py
+          - analysis/**
+          - modal_app/**
+          - studies/**
+          - engine/config.py
+          # Public surfaces.
+          - README.md
+          - website/**
+          - deck/**
+          - book/**
+          # Dependency files (adding a dependency makes a PR major).
+          - pyproject.toml
+          - requirements.txt
+          - uv.lock
+          # The CI gates and what they run on. A PR that changes them is judged by its own
+          # copy of them, so it needs an independent review (owner decision, WP-02 review).
+          - .github/**
+          - tools/**
+          - .coverage-floors.json
+          - .mypy-baseline.json
+          - .gitleaks.toml
+          - .lychee.toml
+          - Dockerfile
+          - docker-compose.yml

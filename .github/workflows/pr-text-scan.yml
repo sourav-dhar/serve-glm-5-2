@@ -1,0 +1,51 @@
+# Scans the PR title, PR body and every commit message in the PR range for the two
+# banned names (CLAUDE.md hard rules). It lives in its own file because it must also
+# run when the title or body is edited, which would be wasteful for the whole ci.yml.
+# The job name is the branch-protection context: pr-text-scan.
+#
+# Script-injection and log hygiene: PR title and body are attacker-controlled text and must
+# not appear in env: either (the runner prints env: values into the public job log). The script
+# reads them from the event payload file ($GITHUB_EVENT_PATH). They are never interpolated into
+# a run: block. The trigger is pull_request (not pull_request_target) and the token is read-only.
+name: pr-text-scan
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-text-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_LOCKED: "1"
+
+jobs:
+  pr-text-scan:
+    name: pr-text-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      # Set the repo variable SCRUB_EXTRA_SENTINEL only for a gate-proof run (see
+      # docs/ci.md). It is a fake sentinel string, never a real banned name.
+      SCRUB_EXTRA_SENTINEL: ${{ vars.SCRUB_EXTRA_SENTINEL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the commit range needs the PR's commits
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install
+        run: uv sync --extra dev --extra gateway --extra harness
+      - name: Scan PR text and commit messages
+        run: uv run --no-sync python tools/scan_pr_text.py --range "${BASE_SHA}..${HEAD_SHA}"

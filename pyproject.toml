@@ -32,6 +32,14 @@ dev = [
   "pytest>=8.3,<9.0",
   "pytest-asyncio>=0.24,<1.0",
   "anyio>=4.6,<5.0",
+  "ruff>=0.8,<1.0",
+  "mypy>=1.13,<2.0",
+  "diff-cover>=9.2,<10.0",
+  "pytest-cov>=6.0,<8.0",
+  "coverage[toml]>=7.6,<8.0",
+  "hypothesis>=6.100,<7.0",
+  "types-PyYAML>=6.0,<7.0",
+  "tomli>=2.0; python_version<'3.11'",
 ]
 
 [tool.setuptools]
@@ -40,6 +48,82 @@ packages = ["gateway", "harness", "analysis"]
 # Run the test suite from the repo root; the packages import each other by
 # top-level name (gateway, harness, analysis), so put the root on the path.
 [tool.pytest.ini_options]
-pythonpath = ["."]
+pythonpath = [".", "tools"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = ["integration: runs an external tool (for example real mypy) on a tiny temp project"]
+
+# The single definition of what coverage measures. pytest, CI, the Makefile and
+# tools/coverage_ratchet.py all use a plain `--cov`; tests/test_scope_config.py checks that every
+# top-level directory with tracked Python is listed here (except tests) and in mypy `files`.
+[tool.coverage.run]
+source = ["gateway", "harness", "analysis", "engine", "tools"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+# Relies on ruff's default respect-gitignore, which also skips .venv and any folder listed in
+# .git/info/exclude (the machine-local private folder). Do not name that folder here.
+extend-exclude = ["*.egg-info"]
+
+[tool.ruff.format]
+# ruff 0.17 also formats Python code blocks in Markdown; the docs keep their own style.
+# Legacy starter files are excluded until a later WP rewrites them (see per-file-ignores below).
+exclude = [
+  "*.md",
+  "analysis/ceiling.py",
+  "analysis/cost_per_goodput.py",
+  "analysis/goodput_curve.py",
+  "engine/healthcheck.py",
+  "gateway/app.py",
+  "gateway/fallback.py",
+  "gateway/retries.py",
+  "harness/load_client.py",
+  "harness/metrics.py",
+  "harness/mock_engine.py",
+  "harness/run_harness.py",
+  "tests/test_gateway.py",
+  "tests/test_slo_parser.py",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "C4"]
+# Line length is the formatter's job; the remaining long lines are strings and comments in
+# starter code and the digest matcher's report messages.
+ignore = ["E501"]
+
+# Legacy starter code, left untouched so this PR changes no starter lines (diff-cover counts every
+# reformatted line). Each file is removed from this list when a later WP rewrites it; new files get
+# no ignores. C408 and B904 are kept for behaviour/traceback reasons even after a rewrite.
+[tool.ruff.lint.per-file-ignores]
+"analysis/ceiling.py" = ["I001"]
+"analysis/goodput_curve.py" = ["I001"]
+"gateway/app.py" = ["C408", "F401", "UP045"]
+"gateway/auth.py" = ["UP006", "UP035", "UP045"]
+"gateway/config.py" = ["UP006", "UP035"]
+"gateway/fallback.py" = ["UP006", "UP035", "UP045"]
+"gateway/ratelimit.py" = ["UP006", "UP035"]
+"gateway/shed.py" = ["B904", "UP037"]
+"harness/load_client.py" = ["UP006", "UP035", "UP045"]
+"harness/metrics.py" = ["UP006", "UP035", "UP045"]
+"harness/run_harness.py" = ["I001"]
+"tests/test_gateway.py" = ["C408"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["gateway", "harness", "analysis"]
+
+[tool.mypy]
+# numpy 2.x stubs use `type` statements, which mypy rejects with python_version below 3.12.
+# CI type-checks on 3.12; the runtime floor stays 3.10 (requires-python).
+python_version = "3.12"
+files = ["gateway", "harness", "analysis", "engine", "tools", "tests"]
+mypy_path = ["tools"]
+exclude = ["^\\.venv/", "^build/"]
+ignore_missing_imports = true
+show_error_codes = true
+no_error_summary = true
+warn_unused_configs = true
+# Strict everywhere. A per-module override with `strict = true` would apply globally in mypy 1.20,
+# so the setting lives here. Legacy modules keep their existing errors, held by
+# tools/mypy_ratchet.py; a module absent from .mypy-baseline.json may have none.
+strict = true

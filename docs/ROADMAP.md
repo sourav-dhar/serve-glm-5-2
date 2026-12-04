@@ -6,14 +6,14 @@ This is the single source of truth for the plan and progress. One work package (
 
 **Tiers** (the `tier:*` issue labels): **T0** no GPU (CPU only) · **T1** rehearsal on 1×L4 · **T2** proxy tier: 1×H200, 1×B200 and small multi-GPU (2×H200) · **T3** GLM-5.3 anchor on 8×H200.
 
-**Next up:** WP-02. Then work through the phases in order. $0 WPs can run in parallel with paid ones.
+**Next up:** WP-03. Then work through the phases in order. $0 WPs can run in parallel with paid ones.
 
 ## Status
 
 | WP | Title | Phase | Est. cost | Status | Issue / PR | Session note |
 |---|---|---|---|---|---|---|
 | WP-01 | Provenance, scrub, governance files | A | $0 | done | #8 / PR #54 | `docs/sessions/2026-12-04-WP-01.md` |
-| WP-02 | CI and mechanical gates | A | $0 | todo | #9 | |
+| WP-02 | CI and mechanical gates | A | $0 | done | #9 / PR #55 | `docs/sessions/2026-12-04-WP-02.md` |
 | WP-03 | Study design v2, FACTS and SPEC reconciliation | A | $0 | todo | #10 | |
 | WP-04 | Streaming correctness and full-SLO accounting | A | $0 | todo | #11 | |
 | WP-05 | Workload builder | A | $0 | todo | #12 | |

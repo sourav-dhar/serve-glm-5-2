@@ -1,0 +1,362 @@
+# Core CI gates for serve-glm-5-2. See docs/ci.md for what each job enforces and the
+# local command that reproduces it.
+#
+# Job names are the branch-protection contexts. Do not rename a job without changing
+# the protection payload in docs/ci.md. Two required checks live in their own files
+# because they need different PR event types: pr-text-scan (pr-text-scan.yml) and
+# review-record (review-record.yml).
+#
+# Every third-party action is pinned by full commit SHA; the trailing comment is the
+# release tag. Bump them deliberately, never by moving a tag.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Dummy key for the local mock stack and tests. Not a secret; never a repo secret.
+  TARGET_API_KEY: sk-local
+  # CI resolves exactly what uv.lock says and fails if pyproject.toml and uv.lock disagree
+  # (UV_LOCKED checks the lock is up to date; UV_FROZEN would silently use a stale one).
+  UV_LOCKED: "1"
+  UV_PYTHON_DOWNLOADS: automatic
+
+jobs:
+  ruff:
+    name: ruff
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install
+        run: uv sync --extra dev --extra gateway --extra harness
+      - name: ruff check
+        run: uv run --no-sync ruff check .
+      - name: ruff format
+        run: uv run --no-sync ruff format --check .
+
+  mypy:
+    name: mypy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # origin/main for the baseline-not-loosened check
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install
+        run: uv sync --extra dev --extra gateway --extra harness
+      - name: mypy ratchet
+        run: uv run --no-sync python tools/mypy_ratchet.py
+      # The PR must not loosen .mypy-baseline.json itself. Pull requests only: on a push to main
+      # the base is the commit itself.
+      - name: Baseline not loosened vs main
+        if: github.event_name == 'pull_request'
+        run: uv run --no-sync python tools/mypy_ratchet.py --against origin/main
+
+  # Required check. Python 3.12 only, so the check name stays "pytest" (a matrix would
+  # name the checks "pytest (3.12)" and break the branch-protection context).
+  pytest:
+    name: pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # origin/main for the floors-not-lowered check
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install
+        run: uv sync --extra dev --extra gateway --extra harness
+      - name: Tests with coverage
+        run: >
+          uv run --no-sync python -m pytest -q
+          --cov --cov-report=json --cov-report=xml
+      - name: Per-package coverage floors
+        run: uv run --no-sync python tools/coverage_ratchet.py
+      # The PR must not lower .coverage-floors.json itself. Pull requests only.
+      - name: Floors not lowered vs main
+        if: github.event_name == 'pull_request'
+        run: uv run --no-sync python tools/coverage_ratchet.py --against origin/main
+
+  # Not a required check: the floor in pyproject.toml is Python 3.10. A red run is
+  # informational only; it can be added to the protection payload once it has proven stable.
+  pytest-py310:
+    name: pytest-py310
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          python-version: "3.10"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: py310
+      - name: Install
+        run: uv sync --extra dev --extra gateway --extra harness
+      - name: Tests
+        run: uv run --no-sync python -m pytest -q
+
+  # Changed-line coverage against main. Pull requests only: on a push to main the
+  # diff against main is empty.
+  diff-cover:
+    name: diff-cover
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # diff-cover needs origin/main and the merge base
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install
+        run: uv sync --extra dev --extra gateway --extra harness
+      - name: Tests with coverage
+        run: >
+          uv run --no-sync python -m pytest -q
+          --cov --cov-report=json --cov-report=xml
+      - name: Changed-line coverage
+        run: uv run --no-sync diff-cover coverage.xml --compare-branch=origin/main --fail-under=90
+
+  # Secret scan over the full history with a pinned, checksum-verified gitleaks binary.
+  # Config: .gitleaks.toml (default rules plus the documented demo keys).
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb" # gitleaks_8.30.1_linux_x64.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+      - name: Scan full history
+        run: >
+          "$RUNNER_TEMP/gitleaks/gitleaks" git
+          --no-banner --redact --verbose --exit-code 1 .
+
+  # Runs the WP-01 guard test alone. The matching logic lives in tools/guard_names.py;
+  # this job only invokes the test.
+  scrub-guard:
+    name: scrub-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Set the repo variable SCRUB_EXTRA_SENTINEL only for a gate-proof run (see
+      # docs/ci.md). It is a fake sentinel string, never a real banned name.
+      SCRUB_EXTRA_SENTINEL: ${{ vars.SCRUB_EXTRA_SENTINEL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install
+        run: uv sync --extra dev --extra gateway --extra harness
+      - name: Scrub guard
+        run: uv run --no-sync python -m pytest -q tests/test_no_upstream_name.py
+
+  # Windows runs the plain pytest command, no make. LF endings come from .gitattributes.
+  windows:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install
+        run: uv sync --extra dev --extra gateway --extra harness
+      - name: Tests
+        run: uv run --no-sync python -m pytest -q
+
+  # Brings up the local stack, then drives the gateway through the mock engine.
+  # The override file replaces the mock engine's health probe: the Dockerfile
+  # HEALTHCHECK is inherited by both services and probes :8080, which only the
+  # gateway serves, so `--wait` would otherwise see the mock engine as unhealthy.
+  compose-smoke:
+    name: compose-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: docker-compose.yml:.github/compose.ci.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and start the stack
+        run: docker compose up --build --wait --wait-timeout 300
+      - name: Probes
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 5 --retry-connrefused --retry-delay 2 http://localhost:8080/health
+          echo
+          curl -fsS http://localhost:8080/ready
+          echo
+          # Auth is enforced: no key means 401.
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"mock-engine","messages":[{"role":"user","content":"hi"}],"max_tokens":4}' \
+            http://localhost:8080/v1/chat/completions)
+          test "$code" = "401"
+      - name: Streamed chat completion through the mock engine
+        run: |
+          set -euo pipefail
+          curl -sS -N --fail-with-body --max-time 60 \
+            -H "Authorization: Bearer ${TARGET_API_KEY}" \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"mock-engine","messages":[{"role":"user","content":"hi"}],"max_tokens":8,"stream":true}' \
+            http://localhost:8080/v1/chat/completions | tee "$RUNNER_TEMP/stream.txt"
+          grep -q '^data: \[DONE\]' "$RUNNER_TEMP/stream.txt"
+          frames=$(grep -c '^data: {' "$RUNNER_TEMP/stream.txt")
+          echo "stream frames: $frames"
+          test "$frames" -ge 8
+      - name: Prometheus is serving
+        run: curl -fsS --retry 5 --retry-connrefused --retry-delay 2 http://localhost:9090/-/ready
+      - name: Compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+      - name: Tear down
+        if: always()
+        run: docker compose down -v --remove-orphans
+
+  # Checks the alert rules and the local scrape config with a pinned, checksum-verified
+  # promtool. prometheus.yml has no rule_files entry yet, so `check config` does not
+  # load alerts.yaml; the rules file is therefore checked directly. WP-13 wires
+  # rule_files into prometheus.yml.
+  promtool:
+    name: promtool
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PROM_VERSION: "3.16.0"
+      PROM_SHA256: "68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34" # prometheus-3.16.0.linux-amd64.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install promtool
+        run: |
+          set -euo pipefail
+          dir="prometheus-${PROM_VERSION}.linux-amd64"
+          archive="${dir}.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/${archive}"
+          echo "${PROM_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/prom"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/prom" --strip-components=1 "${dir}/promtool"
+          echo "$RUNNER_TEMP/prom" >> "$GITHUB_PATH"
+      - name: Check alert rules
+        run: promtool check rules observability/alerts.yaml
+      - name: Check scrape config
+        run: promtool check config observability/prometheus.yml
+
+  # Schema-checks the Kubernetes manifests. KServe, KEDA and Prometheus Operator CRDs
+  # have no bundled schemas, so -ignore-missing-schemas skips them. The Ray Serve file
+  # is not a Kubernetes manifest; it is only parsed as YAML.
+  kubeconform:
+    name: kubeconform
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KUBECONFORM_VERSION: "0.8.0"
+      KUBECONFORM_SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883" # kubeconform-linux-amd64.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+      - name: Install kubeconform
+        run: |
+          set -euo pipefail
+          archive="kubeconform-linux-amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/${archive}"
+          echo "${KUBECONFORM_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/kubeconform"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/kubeconform" kubeconform
+          echo "$RUNNER_TEMP/kubeconform" >> "$GITHUB_PATH"
+      - name: Validate Kubernetes manifests
+        run: kubeconform -strict -ignore-missing-schemas -kubernetes-version 1.31.0 -summary deploy/*.yaml
+      - name: Parse the Ray Serve config as YAML
+        run: >
+          uv run --no-project --with "pyyaml==6.0.2" python -c
+          "import sys, yaml; list(yaml.safe_load_all(open(sys.argv[1], encoding='utf-8'))); print('ok', sys.argv[1])"
+          deploy/ray-serve/serve_config.yaml
+
+  # Not required yet: external hosts are flaky, so a red run is informational only.
+  # It becomes required after a stable week.
+  link-check:
+    name: link-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --config .lychee.toml --no-progress README.md 'docs/**/*.md'
+          fail: true

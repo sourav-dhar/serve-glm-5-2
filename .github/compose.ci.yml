@@ -1,0 +1,15 @@
+# CI-only override for docker-compose.yml (used by the compose-smoke job).
+# The Dockerfile HEALTHCHECK probes :8080, which only the gateway serves. The mock
+# engine listens on :8000 and has its own /health, so give it a matching probe;
+# `docker compose up --wait` then treats it as healthy once it really is.
+services:
+  mock-engine:
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import httpx,sys; sys.exit(0 if httpx.get('http://localhost:8000/health').status_code==200 else 1)"
+      interval: 3s
+      timeout: 3s
+      retries: 20

@@ -1,0 +1,27 @@
+name: Bug
+description: Something is wrong. Every bug gets a regression test or fixture.
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: The exact command and the smallest input that shows the bug, with expected and actual output.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: fixture
+    attributes:
+      label: Fixture to add
+      description: The regression test or fixture that will pin this bug (CLAUDE.md, definition of done). For real-engine SSE transcripts use tests/fixtures/sse/real/, stamped with the image digest.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Branch, commit, OS (Mac or Windows), Python version. Do not paste secrets or tokens.
+    validations:
+      required: false

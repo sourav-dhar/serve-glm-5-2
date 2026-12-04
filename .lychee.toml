@@ -1,0 +1,29 @@
+# lychee config for the link-check job (README.md and docs/**/*.md).
+# The job is non-required while it proves stable; flaky external hosts must not block a PR.
+
+# Be gentle with flaky hosts: retry, wait, and a generous timeout.
+max_retries = 3
+retry_wait_time = 5
+timeout = 30
+max_concurrency = 8
+
+# Treat "too many requests" as reachable. Rate limiting by a host says nothing about the link.
+accept = ["200..=299", "429"]
+
+# Local-only addresses can never resolve from a CI runner.
+exclude_loopback = true
+exclude_private = true
+
+# Each pattern below is a regex matched against the full URL.
+exclude = [
+  # The local docker-compose stack (README, runbook): only exists while `docker compose up` runs.
+  '^https?://localhost',
+  '^https?://127\.0\.0\.1',
+  # In-cluster and compose service hostnames used in examples: not resolvable outside the stack.
+  '^https?://(gateway|mock-engine|prometheus|grafana|vllm-[a-z-]+)(:[0-9]+)?(/|$)',
+  # Placeholder hosts used in documentation examples, not real endpoints.
+  '^https?://([a-z0-9-]+\.)*example\.(com|org|net)',
+  # The repo's own GitHub issue/PR/branch URLs: private-until-published or point at objects that
+  # only exist after the PR that adds the link merges, so they 404 on the PR that introduces them.
+  '^https://github\.com/sourav-dhar/serve-glm-5-2/(pull|issues|tree|blob|compare)/',
+]
