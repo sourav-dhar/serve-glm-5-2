@@ -7,6 +7,13 @@ hourly cost by the *goodput* token rate, not the raw throughput, because tokens 
 missed the SLO are not a product you can sell. Counting raw throughput would flatter
 the self-hosted side exactly where it is failing its users.
 
+The operating point is the **best-cost point**: the level, among those where every SLO term
+passes, with the lowest cost per million SLO-compliant output tokens (``harness.metrics``).
+It need not be contiguous with the full-SLO ceiling; ``analysis.ceiling`` prints both. The
+output names its token basis: all generated tokens (visible plus reasoning, the primary
+metric) or visible tokens only (``--token-basis visible``). Hosted prices are quoted per
+output token as the provider defines it, so check the basis before comparing.
+
 Two inputs, and the honesty rule around each:
 
 - **The self-hosted side is a MEASURE.** The goodput token rate comes from a real
@@ -27,9 +34,13 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from harness.metrics import best_cost_point  # noqa: E402
+from harness.slo import load_slo  # noqa: E402
 
 # Hosted GLM-5.2 output pricing, REF from FACTS §1.2.
 # Source: https://artificialanalysis.ai/models/glm-5-2 and
@@ -37,23 +48,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 HOSTED_OUTPUT_MEDIAN_USD_PER_1M = 4.40
 HOSTED_OUTPUT_RANGE_USD_PER_1M = (2.42, 10.25)
 
-
-def sustainable_good_rate(levels: list) -> tuple[float, int]:
-    """The good-token rate at the highest load that still met the SLO.
-
-    Returns ``(good_output_tokens_per_s, concurrency)``. This is the operating
-    point a team would actually run at: the most load that still keeps its promise.
-    """
-    met = [lv for lv in levels if lv.get("slo_met")]
-    if not met:
-        return 0.0, 0
-    best = max(met, key=lambda lv: lv["good_output_tokens_per_s"])
-    return best["good_output_tokens_per_s"], best["offered_concurrency"]
+BASIS_LABEL = {
+    "all": "all generated tokens (visible plus reasoning)",
+    "visible": "visible tokens only",
+}
 
 
-def main(argv=None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--report", default="loadtest/report/summary.json")
+    p.add_argument("--slo", default="loadtest/slo.yaml")
+    p.add_argument("--token-basis", choices=sorted(BASIS_LABEL), default="all")
     args = p.parse_args(argv)
 
     report_path = Path(args.report)
@@ -69,33 +74,40 @@ def main(argv=None) -> int:
     node_usd_per_hour = float(node_cost_env)
 
     data = json.loads(report_path.read_text())
-    levels = data["levels"]
-    good_rate, concurrency = sustainable_good_rate(levels)
-    if good_rate <= 0:
+    slo = load_slo(args.slo)
+    best = best_cost_point(data["levels"], slo, node_usd_per_hour, token_basis=args.token_basis)
+    if best is None:
         raise SystemExit(
-            "no level in the report met the SLO, so there is no sustainable goodput "
-            "to price. Widen the sweep or relax the SLO, then re-run."
+            "no level in the report passes every SLO term with a non-zero good-token rate, so "
+            "there is no SLO-compliant cost to price. Widen the sweep or relax the SLO, then "
+            "re-run."
         )
 
-    good_tokens_per_hour = good_rate * 3600.0
-    self_hosted_usd_per_1m = node_usd_per_hour / (good_tokens_per_hour / 1_000_000.0)
-
-    print("Cost per 1M good output tokens")
-    print(f"  operating point:        {concurrency} concurrent (highest SLO-met level)")
-    print(f"  goodput:                {good_rate:.1f} tokens/s  ({good_tokens_per_hour/1e6:.2f} M tokens/hour)")
+    good_rate = best["good_tokens_per_s"]
+    self_hosted_usd_per_1m = best["cost_usd_per_million_tokens"]
+    print("Cost per 1M SLO-compliant output tokens")
+    print(f"  token basis:            {BASIS_LABEL[args.token_basis]}, of good requests")
+    print(f"  operating point:        {best['offered_concurrency']} concurrent (best-cost point)")
+    print(
+        f"  good tokens:            {good_rate:.1f} tokens/s  ({good_rate * 3600 / 1e6:.2f} M tokens/hour)"
+    )
     print(f"  node cost:              ${node_usd_per_hour:.2f} / hour  (your input)")
-    print(f"  self-hosted (MEASURE):  ${self_hosted_usd_per_1m:.2f} / 1M good output tokens")
+    print(f"  self-hosted (MEASURE):  ${self_hosted_usd_per_1m:.2f} / 1M SLO-compliant tokens")
     print()
     print("Hosted GLM-5.2 output price (REF, FACTS §1.2):")
     print(f"  median:                 ${HOSTED_OUTPUT_MEDIAN_USD_PER_1M:.2f} / 1M")
-    print(f"  across providers:       ${HOSTED_OUTPUT_RANGE_USD_PER_1M[0]:.2f} - "
-          f"${HOSTED_OUTPUT_RANGE_USD_PER_1M[1]:.2f} / 1M")
+    print(
+        f"  across providers:       ${HOSTED_OUTPUT_RANGE_USD_PER_1M[0]:.2f} - "
+        f"${HOSTED_OUTPUT_RANGE_USD_PER_1M[1]:.2f} / 1M"
+    )
     print()
     cheaper = self_hosted_usd_per_1m < HOSTED_OUTPUT_MEDIAN_USD_PER_1M
     verb = "below" if cheaper else "above"
     ratio = self_hosted_usd_per_1m / HOSTED_OUTPUT_MEDIAN_USD_PER_1M
-    print(f"Self-hosted is {verb} the hosted median ({ratio:.2f}x). "
-          "This is one operating point on one run; sweep the node cost and load to see the curve.")
+    print(
+        f"Self-hosted is {verb} the hosted median ({ratio:.2f}x). "
+        "This is one operating point on one run; sweep the node cost and load to see the curve."
+    )
     return 0
 
 

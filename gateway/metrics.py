@@ -42,7 +42,16 @@ E2E = Histogram(
 REQUESTS = Counter(
     "gateway_requests_total",
     "Requests received, by outcome.",
-    labelnames=("identity", "outcome"),  # outcome: ok | shed | rate_limited | error | unauthorized
+    # outcome: ok | truncated | shed | rate_limited | error | pool_timeout | unauthorized
+    #   ok            stream completed with [DONE], or a unary 200
+    #   truncated     a committed stream ended without [DONE] or was cut mid-flight
+    #   shed          admission control refused (429 service_overloaded)
+    #   rate_limited  per-identity quota refused (429 rate_limit_exceeded)
+    #   error         failed before any byte was streamed (502 or 400)
+    #   pool_timeout  the gateway's own httpx pool was exhausted (503 gateway_saturated)
+    #   unauthorized  bad or missing API key (401)
+    # A client disconnect records nothing: the client left, the service did not fail.
+    labelnames=("identity", "outcome"),
 )
 
 FALLBACKS = Counter(

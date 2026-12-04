@@ -27,7 +27,7 @@ def _slo() -> Slo:
     )
 
 
-def test_slo_yaml_parses_to_pinned_targets():
+def test_slo_yaml_parses_to_pinned_targets() -> None:
     slo = load_slo(REPO / "loadtest" / "slo.yaml")
     assert slo.prompt_tokens == 512
     assert slo.output_tokens == 256
@@ -40,7 +40,7 @@ def test_slo_yaml_parses_to_pinned_targets():
     assert slo.e2e_bound_s == 20.0
 
 
-def test_percentile_linear_interpolation():
+def test_percentile_linear_interpolation() -> None:
     assert percentile([], 50) is None
     assert percentile([5.0], 99) == 5.0
     # For [1,2,3,4], p50 sits halfway between the 2nd and 3rd values.
@@ -49,7 +49,7 @@ def test_percentile_linear_interpolation():
     assert percentile([1, 2, 3, 4], 100) == 4
 
 
-def test_is_good_requires_success_and_both_bounds():
+def test_is_good_requires_success_and_both_bounds() -> None:
     slo = _slo()
     good = RequestRecord(ttft_s=0.5, e2e_s=5.0, output_tokens=256, status=200, success=True)
     slow_ttft = RequestRecord(ttft_s=3.0, e2e_s=5.0, output_tokens=256, status=200, success=True)
@@ -61,7 +61,7 @@ def test_is_good_requires_success_and_both_bounds():
     assert is_good(failed, slo) is False
 
 
-def test_summarize_goodput_and_success_on_fixture():
+def test_summarize_goodput_and_success_on_fixture() -> None:
     slo = _slo()
     # 8 good, 1 slow (success but misses the latency bound), 1 hard failure.
     records = []
@@ -83,33 +83,44 @@ def test_summarize_goodput_and_success_on_fixture():
     assert s["slo_met"] is False
 
 
-def test_find_ceiling_crosses_between_two_levels():
+def _level(
+    load: int, goodput: float, *, e2e_p99_s: float = 5.0, success: float = 1.0
+) -> dict[str, float]:
+    """A full level summary: every SLO term is present, as ``summarize`` produces them."""
+    return {
+        "offered_concurrency": load,
+        "goodput_fraction": goodput,
+        "success_rate": success,
+        "ttft_p95_ms": 400.0,
+        "e2e_p99_s": e2e_p99_s,
+    }
+
+
+def test_find_ceiling_crosses_between_two_levels() -> None:
     slo = _slo()  # goodput target 0.95
     levels = [
-        {"offered_concurrency": 1, "goodput_fraction": 0.99},
-        {"offered_concurrency": 2, "goodput_fraction": 0.97},
-        {"offered_concurrency": 4, "goodput_fraction": 0.90},
-        {"offered_concurrency": 8, "goodput_fraction": 0.60},
+        _level(1, 0.99),
+        _level(2, 0.97),
+        _level(4, 0.90),
+        _level(8, 0.60),
     ]
     ceiling = find_ceiling(levels, slo)
     assert ceiling["ceiling_concurrency"] == 2
     assert ceiling["first_failing_concurrency"] == 4
+    assert ceiling["failed_terms"] == ["goodput"]
 
 
-def test_find_ceiling_all_levels_pass():
+def test_find_ceiling_all_levels_pass() -> None:
     slo = _slo()
-    levels = [
-        {"offered_concurrency": 1, "goodput_fraction": 0.99},
-        {"offered_concurrency": 2, "goodput_fraction": 0.98},
-    ]
+    levels = [_level(1, 0.99), _level(2, 0.98)]
     ceiling = find_ceiling(levels, slo)
     assert ceiling["ceiling_concurrency"] == 2
     assert ceiling["first_failing_concurrency"] is None
 
 
-def test_find_ceiling_none_pass():
+def test_find_ceiling_none_pass() -> None:
     slo = _slo()
-    levels = [{"offered_concurrency": 1, "goodput_fraction": 0.5}]
+    levels = [_level(1, 0.5)]
     ceiling = find_ceiling(levels, slo)
     assert ceiling["ceiling_concurrency"] is None
     assert ceiling["first_failing_concurrency"] == 1

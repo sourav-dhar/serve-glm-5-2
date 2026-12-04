@@ -1,0 +1,28 @@
+{
+  "description": "Tool-call deltas count as tokens; finish tool_calls is a normal finish.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": true,
+    "continuous_usage": false,
+    "outcome": "ok",
+    "finish_reason": "tool_calls",
+    "ttft_first_s": 0.02,
+    "ttft_reasoning_s": null,
+    "ttft_visible_s": 0.02,
+    "e2e_s": 0.04,
+    "inter_chunk_s": [
+      0.01,
+      0.01
+    ],
+    "client_tokens": 3,
+    "visible_tokens": 3,
+    "usage_completion_tokens": 3,
+    "token_discrepancy": 0,
+    "usage_missing": false,
+    "n_chunks": 6
+  }
+}

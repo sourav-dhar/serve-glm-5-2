@@ -4,6 +4,12 @@
 # whole project is goodput, so the alerts watch the things that predict a goodput
 # collapse: TTFT and latency crossing the SLO, success rate dropping, and the queue
 # pinned while shedding climbs. Thresholds come from FACTS §5.1.
+#
+# Success rate (SuccessRateBelowSLO) follows the study's 429 rule (FACTS §5): the
+# denominator is every outcome except `unauthorized` (no valid identity) and
+# `rate_limited` (one tenant over its own quota). Shed, truncated, error and pool_timeout
+# all count against it, and a `!~` selector cannot go stale when a label is added.
+# Rule unit tests: observability/tests/alerts_test.yaml (`promtool test rules`).
 groups:
   - name: glm-serving-slo
     rules:
@@ -27,13 +33,13 @@ groups:
         expr: |
           sum(rate(gateway_requests_total{outcome="ok"}[5m]))
           /
-          clamp_min(sum(rate(gateway_requests_total{outcome=~"ok|error"}[5m])), 1)
+          clamp_min(sum(rate(gateway_requests_total{outcome!~"unauthorized|rate_limited"}[5m])), 1)
           < 0.99
         for: 5m
         labels: { severity: critical }
         annotations:
           summary: "Success rate below 99%"
-          description: "Real errors (not clean 429 shedding) are above 1% of served requests. This is the cascade signal; check for a dying pool and whether fallback is engaging."
+          description: "Under 99% of offered requests succeeded. Truncated streams, shed (429) requests, pool-timeout 503s and errors all count against the success rate; only unauthorized and per-tenant rate-limited requests are excluded. Sustained shedding pages by design, because it is an SLO miss (FACTS section 5). Check for a dying pool, whether fallback is engaging, and the shed, truncated and pool_timeout series on the goodput dashboard."
 
       - alert: CascadeRisk
         expr: |

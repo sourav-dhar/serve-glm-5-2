@@ -1,0 +1,31 @@
+{
+  "description": "`data:` with no space before the payload (also `data:[DONE]`).",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": true,
+    "continuous_usage": false,
+    "outcome": "ok",
+    "finish_reason": "stop",
+    "ttft_first_s": 0.02,
+    "ttft_reasoning_s": null,
+    "ttft_visible_s": 0.02,
+    "e2e_s": 0.04,
+    "inter_chunk_s": [
+      0.01,
+      0.01
+    ],
+    "itl_samples_s": [],
+    "client_tokens": 3,
+    "reasoning_tokens": 0,
+    "visible_tokens": 3,
+    "usage_completion_tokens": 3,
+    "usage_reasoning_tokens": null,
+    "token_discrepancy": 0,
+    "usage_missing": false,
+    "n_chunks": 6
+  }
+}

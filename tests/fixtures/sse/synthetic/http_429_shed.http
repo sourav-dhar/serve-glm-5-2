@@ -1,0 +1,4 @@
+HTTP/1.1 429 Too Many Requests
+content-type: application/json
+
+{"error":{"type":"service_overloaded","message":"at capacity, retry shortly"}}

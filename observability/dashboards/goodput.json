@@ -63,14 +63,16 @@
     },
     {
       "id": 4,
-      "title": "Success, shed, and fallback rates",
+      "title": "Success rate, outcomes, and fallbacks",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
-      "description": "Shedding is not failure: a clean 429 protects admitted requests. Watch that shed rises under load while errors stay flat.",
+      "description": "Shed (429), truncated, pool_timeout (503) and error all count against the success rate shown below. A clean 429 still protects admitted requests, but sustained shedding is an SLO miss. Watch that shed rises under load while truncated, pool_timeout and errors stay flat.",
       "targets": [
         { "expr": "sum(rate(gateway_requests_total{outcome=\"ok\"}[1m]))", "legendFormat": "ok/s" },
         { "expr": "sum(rate(gateway_requests_total{outcome=\"shed\"}[1m]))", "legendFormat": "shed/s" },
         { "expr": "sum(rate(gateway_requests_total{outcome=\"rate_limited\"}[1m]))", "legendFormat": "rate-limited/s" },
+        { "expr": "sum(rate(gateway_requests_total{outcome=\"truncated\"}[1m]))", "legendFormat": "truncated/s" },
+        { "expr": "sum(rate(gateway_requests_total{outcome=\"pool_timeout\"}[1m]))", "legendFormat": "pool-timeout/s" },
         { "expr": "sum(rate(gateway_requests_total{outcome=\"error\"}[1m]))", "legendFormat": "error/s" },
         { "expr": "sum(rate(gateway_fallbacks_total[1m]))", "legendFormat": "fallbacks/s" }
       ]
@@ -84,6 +86,24 @@
       "targets": [
         { "expr": "gateway_inflight_requests", "legendFormat": "in-flight" },
         { "expr": "gateway_waiting_requests", "legendFormat": "waiting" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Success rate vs SLO (0.99)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
+      "description": "The SuccessRateBelowSLO ratio: ok over every outcome except unauthorized and rate_limited. Shed (429), truncated, pool_timeout (503) and error count against it, so sustained shedding shows here by design.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 0.99 } ] }
+        }
+      },
+      "targets": [
+        { "expr": "sum(rate(gateway_requests_total{outcome=\"ok\"}[5m])) / clamp_min(sum(rate(gateway_requests_total{outcome!~\"unauthorized|rate_limited\"}[5m])), 1)", "legendFormat": "success rate" }
       ]
     }
   ]

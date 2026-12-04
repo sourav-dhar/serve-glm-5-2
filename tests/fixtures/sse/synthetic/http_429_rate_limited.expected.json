@@ -1,0 +1,19 @@
+{
+  "description": "Per-key quota (gateway/app.py rate_limit_exceeded).",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "outcome": "rate_limited",
+    "http_status": 429,
+    "error_type": "rate_limit_exceeded",
+    "finish_reason": null,
+    "ttft_first_s": null,
+    "ttft_reasoning_s": null,
+    "ttft_visible_s": null,
+    "e2e_s": null,
+    "client_tokens": 0,
+    "n_chunks": 0,
+    "saw_done": false,
+    "usage_missing": true
+  }
+}

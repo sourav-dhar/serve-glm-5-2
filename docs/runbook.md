@@ -29,6 +29,23 @@ engines can serve within the SLO.
 4. Do not raise `GATEWAY_MAX_INFLIGHT` to "accept more". That trades shedding for a
    latency cascade. The ceiling is a property of the hardware, not the gateway.
 
+## The success-rate alert fires
+
+**You see:** `SuccessRateBelowSLO`. Success rate is `ok` over every outcome except
+`unauthorized` and `rate_limited`, so shed (429), `truncated`, `pool_timeout` (503
+`gateway_saturated`) and `error` all count against it. Sustained shedding pages by
+design: it is an SLO miss, not a healthy hold-the-line.
+
+**Do:** open the "Success rate, outcomes, and fallbacks" panel and see which outcome
+is climbing.
+- `shed` is the concurrency-ceiling case above.
+- `truncated` means streams are ending without `[DONE]` or are cut mid-flight; treat
+  it like "a pool dies" below.
+- `pool_timeout` means the gateway's own connection pool is full, not an upstream.
+  Check that `GATEWAY_MAX_CONNECTIONS` (or the derived default) covers
+  `GATEWAY_MAX_INFLIGHT`; it never fails over to another pool.
+- `error` is a failure before the first token; see "a pool dies".
+
 ## A pool dies
 
 **You see:** the `NoHealthyUpstream` alert; fallback rate > 0 and error rate > 0

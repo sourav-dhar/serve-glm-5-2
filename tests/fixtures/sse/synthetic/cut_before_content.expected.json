@@ -1,0 +1,22 @@
+{
+  "description": "Only the role-only frame arrived, then the stream ended.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": false,
+    "continuous_usage": false,
+    "outcome": "upstream_truncated",
+    "finish_reason": null,
+    "ttft_first_s": null,
+    "ttft_reasoning_s": null,
+    "ttft_visible_s": null,
+    "e2e_s": null,
+    "inter_chunk_s": [],
+    "client_tokens": 0,
+    "usage_missing": true,
+    "n_chunks": 1
+  }
+}

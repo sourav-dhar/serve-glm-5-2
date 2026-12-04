@@ -12,6 +12,16 @@ import os
 from dataclasses import dataclass, field
 from typing import Dict, List
 
+# Extra upstream connections beyond max_inflight, so a retry that overlaps its failed
+# attempt (the old connection is still closing) never has to wait for a free slot.
+POOL_SLACK = 16
+
+
+def _optional_int(name: str) -> int | None:
+    """An integer env var, or None when unset or blank (meaning: derive the default)."""
+    raw = os.environ.get(name, "").strip()
+    return int(raw) if raw else None
+
 
 def _split_csv(raw: str) -> List[str]:
     """Split a comma-separated env value, dropping blanks and surrounding space."""
@@ -62,10 +72,31 @@ class Config:
     rate_per_sec: float = 20.0
     rate_burst: int = 40
 
+    # httpx connection-pool limits towards the engine pools. None means "derive from
+    # max_inflight" (see pool_max_connections). httpx's own default is 100 connections,
+    # so with max_inflight above that, admitted requests would silently queue inside the
+    # client and show up as latency (and, past the pool timeout, as PoolTimeout).
+    max_connections: int | None = None
+    max_keepalive_connections: int | None = None
+
     # Upstream timeouts and bounded retries.
     connect_timeout: float = 5.0
     request_timeout: float = 120.0
     max_retries: int = 2
+
+    @property
+    def pool_max_connections(self) -> int:
+        """Pool size: the explicit setting, else max_inflight plus retry-overlap slack."""
+        if self.max_connections is not None:
+            return self.max_connections
+        return self.max_inflight + POOL_SLACK
+
+    @property
+    def pool_max_keepalive(self) -> int:
+        """Idle connections kept warm: the explicit setting, else the same as the pool size."""
+        if self.max_keepalive_connections is not None:
+            return self.max_keepalive_connections
+        return self.max_inflight + POOL_SLACK
 
     @property
     def pools(self) -> List[str]:
@@ -89,6 +120,8 @@ def load_config() -> Config:
         max_queue=int(os.environ.get("GATEWAY_MAX_QUEUE", "64")),
         rate_per_sec=float(os.environ.get("GATEWAY_RATE_PER_SEC", "20")),
         rate_burst=int(os.environ.get("GATEWAY_RATE_BURST", "40")),
+        max_connections=_optional_int("GATEWAY_MAX_CONNECTIONS"),
+        max_keepalive_connections=_optional_int("GATEWAY_MAX_KEEPALIVE_CONNECTIONS"),
         connect_timeout=float(os.environ.get("GATEWAY_CONNECT_TIMEOUT", "5")),
         request_timeout=float(os.environ.get("GATEWAY_REQUEST_TIMEOUT", "120")),
         max_retries=int(os.environ.get("GATEWAY_MAX_RETRIES", "2")),

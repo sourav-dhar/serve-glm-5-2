@@ -1,0 +1,26 @@
+{
+  "description": "The body ends after two content deltas: no finish_reason, no usage, no [DONE].",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": false,
+    "continuous_usage": false,
+    "outcome": "upstream_truncated",
+    "finish_reason": null,
+    "ttft_first_s": 0.02,
+    "ttft_visible_s": 0.02,
+    "e2e_s": 0.03,
+    "inter_chunk_s": [
+      0.01
+    ],
+    "client_tokens": 2,
+    "visible_tokens": 2,
+    "usage_completion_tokens": null,
+    "token_discrepancy": null,
+    "usage_missing": true,
+    "n_chunks": 3
+  }
+}

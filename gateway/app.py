@@ -17,10 +17,11 @@ Build the app with :func:`create_app`. The module also exposes ``app`` for
 
 from __future__ import annotations
 
-import json
+import re
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 from fastapi import FastAPI, Request
@@ -31,7 +32,7 @@ from starlette.background import BackgroundTask
 from . import fallback
 from .auth import AuthError, extract_bearer, identify, require_auth_configured
 from .config import Config, load_config
-from .fallback import UpstreamError, build_upstreams
+from .fallback import PoolExhausted, UpstreamError, build_upstreams
 from .metrics import (
     E2E,
     INFLIGHT,
@@ -44,8 +45,64 @@ from .ratelimit import RateLimiter
 from .retries import RetryPolicy
 from .shed import AdmissionController, Shed
 
+_TRUNCATED_FRAME = b'data: {"error": {"type": "upstream_truncated", "message": "stream ended early"}}\n\n'
 
-def _error_body(kind: str, message: str) -> dict:
+# Seconds the client is told to wait after the gateway's own connection pool filled up.
+POOL_RETRY_AFTER_S = 1
+
+# The SSE end-of-stream marker, anchored to a line start so that a model quoting the text
+# inside a JSON content delta (where a newline is always escaped) can never match. The
+# `data:` space is optional and CRLF, LF or end-of-stream may terminate the line.
+_DONE_AT_START = re.compile(rb"(?:^|[\r\n])data:[ \t]*\[DONE\][ \t]*(?:\r\n|\r|\n|$)")
+_DONE_MID_STREAM = re.compile(rb"[\r\n]data:[ \t]*\[DONE\][ \t]*(?:\r\n|\r|\n|$)")
+_TAIL_BYTES = 64
+
+
+class DoneTracker:
+    """Detects ``data: [DONE]`` in a relayed byte stream, however it is chunked.
+
+    Keeps only a short tail of the stream, because the marker can span two network
+    chunks. ``seen`` latches once the marker has crossed.
+    """
+
+    def __init__(self) -> None:
+        self.seen = False
+        self._tail = b""
+        self._from_start = True  # the buffer still begins at byte 0 of the stream
+
+    def feed(self, chunk: bytes) -> None:
+        if self.seen or not chunk:
+            return
+        buf = self._tail + chunk
+        pattern = _DONE_AT_START if self._from_start else _DONE_MID_STREAM
+        if pattern.search(buf):
+            self.seen = True
+            return
+        if len(buf) > _TAIL_BYTES:
+            buf = buf[-_TAIL_BYTES:]
+            self._from_start = False
+        self._tail = buf
+
+
+def build_limits(cfg: Config) -> httpx.Limits:
+    """httpx pool limits sized to the admission ceiling, not httpx's default of 100."""
+    return httpx.Limits(
+        max_connections=cfg.pool_max_connections,
+        max_keepalive_connections=cfg.pool_max_keepalive,
+    )
+
+
+def _saturated_response() -> JSONResponse:
+    """503 for local pool exhaustion: the gateway is saturated, not the upstream and not
+    this caller's quota (so not a 429 shed, and not a 502 that would blame the engine)."""
+    return JSONResponse(
+        status_code=503,
+        content=_error_body("gateway_saturated", "gateway connection pool exhausted, retry shortly"),
+        headers={"Retry-After": str(POOL_RETRY_AFTER_S)},
+    )
+
+
+def _error_body(kind: str, message: str) -> dict[str, Any]:
     """OpenAI-shaped error object, so existing clients parse it without surprise."""
     return {"error": {"type": kind, "message": message}}
 
@@ -54,10 +111,12 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
     cfg = config or load_config()
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI):
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # One shared httpx client for the process, opened on startup and closed on
         # shutdown, so connections to the engine pools are pooled and reused.
-        app.state.client = httpx.AsyncClient(timeout=app.state.timeout)
+        app.state.client = httpx.AsyncClient(
+            timeout=app.state.timeout, limits=build_limits(cfg)
+        )
         try:
             yield
         finally:
@@ -75,7 +134,7 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
 
     # --- probes and metrics ----------------------------------------------------
     @app.get("/health")
-    async def health() -> dict:
+    async def health() -> dict[str, Any]:
         """Liveness: the process is up and serving HTTP."""
         return {"status": "ok"}
 
@@ -96,7 +155,7 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     @app.get("/v1/models")
-    async def models() -> dict:
+    async def models() -> dict[str, Any]:
         """Minimal OpenAI models list, so tooling that probes it does not break."""
         return {
             "object": "list",
@@ -162,6 +221,9 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
                 record_outcome(identity, "ok")
                 E2E.labels(identity=identity, model=model).observe(time.perf_counter() - request_start)
                 return JSONResponse(result)
+            except PoolExhausted:
+                record_outcome(identity, "pool_timeout")
+                return _saturated_response()
             except UpstreamError as exc:
                 record_outcome(identity, "error")
                 return JSONResponse(status_code=502, content=_error_body("upstream_error", str(exc)))
@@ -171,11 +233,16 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
 
         # 5b. Streaming path: prime the first token before committing a 200.
         source = fallback.stream_chat(body, **kwargs)
-        agen = source.__aiter__()
+        agen = source
         try:
             first_chunk = await agen.__anext__()
         except StopAsyncIteration:
             first_chunk = None
+        except PoolExhausted:
+            await slot.__aexit__(None, None, None)
+            INFLIGHT.set(app.state.controller.stats.inflight)
+            record_outcome(identity, "pool_timeout")
+            return _saturated_response()
         except UpstreamError as exc:
             await slot.__aexit__(None, None, None)
             INFLIGHT.set(app.state.controller.stats.inflight)
@@ -186,23 +253,39 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
         first_at = time.perf_counter()
         TTFT.labels(identity=identity, model=model).observe(first_at - request_start)
 
-        async def relay():
+        async def relay() -> AsyncIterator[bytes]:
             last_at = first_at
+            done = DoneTracker()
             try:
                 if first_chunk is not None:
+                    done.feed(first_chunk)
                     yield first_chunk
                 async for chunk in agen:
                     now = time.perf_counter()
                     ITL.labels(identity=identity, model=model).observe(now - last_at)
                     last_at = now
+                    done.feed(chunk)
                     yield chunk
-                record_outcome(identity, "ok")
+                if done.seen:
+                    record_outcome(identity, "ok")
+                else:
+                    # The upstream closed cleanly but never sent [DONE]: the answer is
+                    # incomplete, so it is not a success. Tell the client explicitly.
+                    record_outcome(identity, "truncated")
+                    yield _TRUNCATED_FRAME
             except UpstreamError:
-                # A committed stream was cut off. We do not replay onto another
-                # pool; we end the stream. The client sees a short answer, which
-                # its own timeout or [DONE]-absence detects.
-                record_outcome(identity, "error")
-                yield b"data: {\"error\": {\"type\": \"upstream_truncated\", \"message\": \"stream ended early\"}}\n\n"
+                if done.seen:
+                    # The answer was complete ([DONE] already crossed); a transport
+                    # error while closing the connection afterwards loses nothing.
+                    record_outcome(identity, "ok")
+                else:
+                    # A committed stream was cut off. We do not replay onto another
+                    # pool; we end the stream with an explicit error frame. It is
+                    # `truncated`, not `error`: the client already holds part of an answer.
+                    record_outcome(identity, "truncated")
+                    yield _TRUNCATED_FRAME
+            # A client disconnect (GeneratorExit / CancelledError) skips both branches
+            # above on purpose: nothing is recorded, the finally below frees the slot.
             finally:
                 E2E.labels(identity=identity, model=model).observe(time.perf_counter() - request_start)
                 await agen.aclose()  # close the upstream stream

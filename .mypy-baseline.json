@@ -1,18 +1,12 @@
 {
-  "analysis/ceiling.py": 2,
-  "analysis/cost_per_goodput.py": 2,
   "analysis/goodput_curve.py": 1,
-  "gateway/app.py": 7,
-  "gateway/fallback.py": 9,
   "gateway/ratelimit.py": 1,
   "gateway/retries.py": 1,
   "gateway/shed.py": 1,
   "harness/load_client.py": 1,
-  "harness/metrics.py": 4,
   "harness/mock_engine.py": 5,
   "harness/run_harness.py": 10,
-  "tests/test_gateway.py": 11,
+  "tests/test_gateway.py": 7,
   "tests/test_no_upstream_name.py": 1,
-  "tests/test_shed.py": 6,
-  "tests/test_slo_parser.py": 7
+  "tests/test_shed.py": 6
 }

@@ -1,0 +1,14 @@
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"usage":{"prompt_tokens":10,"completion_tokens":0,"total_tokens":10}}
+
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[{"index":0,"delta":{"content":"The quick brown"},"finish_reason":null}],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}
+
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[{"index":0,"delta":{"content":" fox jumps"},"finish_reason":null}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}
+
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[{"index":0,"delta":{"content":" over the lazy dog"},"finish_reason":null}],"usage":{"prompt_tokens":10,"completion_tokens":9,"total_tokens":19}}
+
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":9,"total_tokens":19}}
+
+data: {"id":"chatcmpl-synth-0001","object":"chat.completion.chunk","created":1700000000,"model":"synthetic-model","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":9,"total_tokens":19}}
+
+data: [DONE]
+

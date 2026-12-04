@@ -307,6 +307,8 @@ jobs:
           echo "$RUNNER_TEMP/prom" >> "$GITHUB_PATH"
       - name: Check alert rules
         run: promtool check rules observability/alerts.yaml
+      - name: Test alert rules
+        run: promtool test rules observability/tests/alerts_test.yaml
       - name: Check scrape config
         run: promtool check config observability/prometheus.yml
 

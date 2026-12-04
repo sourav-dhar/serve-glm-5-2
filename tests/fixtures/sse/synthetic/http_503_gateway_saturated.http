@@ -1,0 +1,4 @@
+HTTP/1.1 503 Service Unavailable
+content-type: application/json
+
+{"error":{"type":"gateway_saturated","message":"pool exhausted, retry shortly"}}

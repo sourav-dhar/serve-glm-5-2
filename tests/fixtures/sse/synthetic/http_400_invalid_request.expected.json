@@ -1,0 +1,19 @@
+{
+  "description": "A 4xx other than 429 is an error.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "outcome": "error",
+    "http_status": 400,
+    "error_type": "invalid_request",
+    "finish_reason": null,
+    "ttft_first_s": null,
+    "ttft_reasoning_s": null,
+    "ttft_visible_s": null,
+    "e2e_s": null,
+    "client_tokens": 0,
+    "n_chunks": 0,
+    "saw_done": false,
+    "usage_missing": true
+  }
+}

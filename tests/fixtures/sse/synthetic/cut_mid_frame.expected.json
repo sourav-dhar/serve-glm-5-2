@@ -1,0 +1,19 @@
+{
+  "description": "The connection dropped in the middle of a data line (a partial JSON frame).",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 1,
+    "saw_done": false,
+    "continuous_usage": false,
+    "outcome": "upstream_truncated",
+    "ttft_first_s": 0.02,
+    "e2e_s": 0.02,
+    "inter_chunk_s": [],
+    "client_tokens": 1,
+    "usage_missing": true,
+    "n_chunks": 2
+  }
+}

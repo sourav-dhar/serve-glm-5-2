@@ -1,0 +1,93 @@
+# Unit tests for observability/alerts.yaml. Run with:
+#
+#   promtool test rules observability/tests/alerts_test.yaml
+#
+# tests/test_alerts_rules.py parses this file too: it re-evaluates the SuccessRateBelowSLO
+# ratio in Python from these input series, so the intent is checked even where promtool is
+# not installed, and it fails if the expected annotations drift from alerts.yaml.
+#
+# Series values use promtool's `start+stepxN` notation, one sample per `interval` (1m), so
+# `600` per minute is 10 requests per second.
+rule_files:
+  - ../alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Mixed stream: 8/s ok, 1/s shed, 1/s truncated (success 0.80), plus unauthorized and
+  # rate_limited traffic that must not move the ratio. Fires.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{identity="a", outcome="ok"}'
+        values: "0+480x30"
+      - series: 'gateway_requests_total{identity="a", outcome="shed"}'
+        values: "0+60x30"
+      - series: 'gateway_requests_total{identity="a", outcome="truncated"}'
+        values: "0+60x30"
+      - series: 'gateway_requests_total{identity="anonymous", outcome="unauthorized"}'
+        values: "0+300x30"
+      - series: 'gateway_requests_total{identity="a", outcome="rate_limited"}'
+        values: "0+300x30"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: SuccessRateBelowSLO
+        exp_alerts: []  # still pending: the rule has `for: 5m`
+      - eval_time: 15m
+        alertname: SuccessRateBelowSLO
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Success rate below 99%"
+              description: "Under 99% of offered requests succeeded. Truncated streams, shed (429) requests, pool-timeout 503s and errors all count against the success rate; only unauthorized and per-tenant rate-limited requests are excluded. Sustained shedding pages by design, because it is an SLO miss (FACTS section 5). Check for a dying pool, whether fallback is engaging, and the shed, truncated and pool_timeout series on the goodput dashboard."
+
+  # Truncated streams alone are enough: 9.5/s ok, 0.5/s truncated (success 0.95). Under the
+  # old `ok|error` denominator this stayed green.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{identity="a", outcome="ok"}'
+        values: "0+570x30"
+      - series: 'gateway_requests_total{identity="a", outcome="truncated"}'
+        values: "0+30x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SuccessRateBelowSLO
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Success rate below 99%"
+              description: "Under 99% of offered requests succeeded. Truncated streams, shed (429) requests, pool-timeout 503s and errors all count against the success rate; only unauthorized and per-tenant rate-limited requests are excluded. Sustained shedding pages by design, because it is an SLO miss (FACTS section 5). Check for a dying pool, whether fallback is engaging, and the shed, truncated and pool_timeout series on the goodput dashboard."
+
+  # A label added later (pool_timeout) counts against the success rate with no rule change:
+  # 9/s ok, 1/s pool_timeout (success 0.90).
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{identity="a", outcome="ok"}'
+        values: "0+540x30"
+      - series: 'gateway_requests_total{identity="a", outcome="pool_timeout"}'
+        values: "0+60x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SuccessRateBelowSLO
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Success rate below 99%"
+              description: "Under 99% of offered requests succeeded. Truncated streams, shed (429) requests, pool-timeout 503s and errors all count against the success rate; only unauthorized and per-tenant rate-limited requests are excluded. Sustained shedding pages by design, because it is an SLO miss (FACTS section 5). Check for a dying pool, whether fallback is engaging, and the shed, truncated and pool_timeout series on the goodput dashboard."
+
+  # Negative: ok plus the two excluded outcomes only. Success is 1.0, so it does not fire,
+  # however much unauthorized and rate_limited traffic arrives.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{identity="a", outcome="ok"}'
+        values: "0+600x30"
+      - series: 'gateway_requests_total{identity="anonymous", outcome="unauthorized"}'
+        values: "0+1800x30"
+      - series: 'gateway_requests_total{identity="a", outcome="rate_limited"}'
+        values: "0+1800x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SuccessRateBelowSLO
+        exp_alerts: []

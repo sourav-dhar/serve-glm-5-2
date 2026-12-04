@@ -1,0 +1,25 @@
+{
+  "description": "Frames are cut at arbitrary byte offsets (one inside the two-byte letter e-acute). A line counts at the time its terminator arrives.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": true,
+    "continuous_usage": false,
+    "outcome": "ok",
+    "finish_reason": "stop",
+    "ttft_first_s": 0.3,
+    "ttft_visible_s": 0.3,
+    "e2e_s": 0.4,
+    "inter_chunk_s": [
+      0.1
+    ],
+    "client_tokens": 2,
+    "usage_completion_tokens": 2,
+    "token_discrepancy": 0,
+    "usage_missing": false,
+    "n_chunks": 5
+  }
+}

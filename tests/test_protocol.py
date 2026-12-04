@@ -1,0 +1,808 @@
+"""Tests for ``harness.protocol``: the SSE stream state machine and outcome taxonomy (WP-04).
+
+Fixture cases are SYNTHETIC (hand-built, not engine output); see ``tests/fixtures/sse/README.md``.
+Each fixture's expectations live in its ``.expected.json`` and were written by hand.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sse_fixtures import SseCase, load_cases, real_cases, run_case, synthetic_cases
+
+from harness import protocol
+from harness.protocol import Outcome, StreamParser, StreamResult
+
+CASES = synthetic_cases()
+
+
+def _frame(delta: dict[str, Any] | None = None, finish: str | None = None, **extra: Any) -> bytes:
+    obj: dict[str, Any] = {
+        "choices": [
+            {"index": 0, "delta": delta if delta is not None else {}, "finish_reason": finish}
+        ]
+    }
+    obj.update(extra)
+    return b"data: " + json.dumps(obj).encode() + b"\n\n"
+
+
+def _stream(*frames: bytes) -> bytes:
+    return b"".join(frames)
+
+
+DONE = b"data: [DONE]\n\n"
+
+
+def _score(data: bytes, **kw: Any) -> StreamResult:
+    p = StreamParser(started_at=0.0, **kw)
+    p.feed(data, 1.0)
+    return p.finish(1.0)
+
+
+# --------------------------------------------------------------------------------------------
+# fixtures
+
+
+def test_fixture_inventory_covers_the_brief() -> None:
+    names = {c.name for c in CASES}
+    required = {
+        "normal_answer",
+        "reasoning_then_answer",
+        "reasoning_only_stop",
+        "mtp_grouped_continuous_usage",
+        "finish_length",
+        "finish_tool_calls",
+        "cut_after_content",
+        "cut_before_content",
+        "error_event_midstream",
+        "gateway_upstream_truncated",
+        "http_429_shed",
+        "http_429_rate_limited",
+        "http_503_gateway_saturated",
+        "timeout_trickle",
+        "timeout_stall",
+        "no_space_after_colon",
+        "crlf_endings",
+        "keepalive_comments",
+        "blank_line_noise",
+        "malformed_json_frame",
+        "split_across_chunks",
+        "usage_only_empty_choices",
+    }
+    assert required <= names
+
+
+def test_every_outcome_is_exercised_by_a_fixture() -> None:
+    seen = {c.expected["outcome"] for c in CASES}
+    assert seen == {o.value for o in Outcome}
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.name)
+def test_fixture_matches_expectation(case: SseCase) -> None:
+    result = run_case(case)
+    actual = result.to_dict()
+    assert case.expected, "a fixture needs at least one expectation"
+    for key, want in case.expected.items():
+        got = actual[key]
+        if isinstance(want, list):
+            assert list(got) == pytest.approx(want, abs=1e-9), key
+        elif isinstance(want, float):
+            assert got == pytest.approx(want, abs=1e-9), key
+        else:
+            assert got == want, key
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.name)
+def test_fixture_bytes_are_labelled_synthetic(case: SseCase) -> None:
+    assert case.source == "synthetic"
+    assert case.image_digest is None
+
+
+@pytest.mark.parametrize(
+    "variant", ["no_space_after_colon", "crlf_endings", "cr_only_endings", "blank_line_noise"]
+)
+def test_format_variants_score_like_the_normal_answer(variant: str) -> None:
+    by_name = {c.name: c for c in CASES}
+    assert run_case(by_name[variant]) == run_case(by_name["normal_answer"])
+
+
+# --------------------------------------------------------------------------------------------
+# the fixture loader
+
+
+def _write_case(directory: Path, name: str, expected: dict[str, Any], body: bytes = b"") -> None:
+    (directory / f"{name}.sse").write_bytes(body)
+    (directory / f"{name}.expected.json").write_text(json.dumps(expected))
+
+
+def test_real_directory_is_optional() -> None:
+    assert load_cases(Path("/nonexistent/real"), source="real") == []
+    assert isinstance(real_cases(), list)
+
+
+def test_real_case_requires_image_digest_stamp(tmp_path: Path) -> None:
+    _write_case(tmp_path, "unstamped", {"expected": {"outcome": "ok"}})
+    with pytest.raises(ValueError, match="image_digest"):
+        load_cases(tmp_path, source="real")
+    _write_case(tmp_path, "unstamped", {"image_digest": "sha256:abc", "expected": {}})
+    with pytest.raises(ValueError, match="image_digest"):
+        load_cases(tmp_path, source="real")
+
+
+def test_real_case_with_stamp_loads(tmp_path: Path) -> None:
+    digest = "sha256:" + "ab" * 32
+    fr_body = _stream(_frame({"content": "a"}))
+    _write_case(
+        tmp_path,
+        "stamped",
+        {"image_digest": digest, "expected": {"outcome": "upstream_truncated"}},
+        fr_body,
+    )
+    (case,) = load_cases(tmp_path, source="real")
+    assert case.source == "real"
+    assert case.image_digest == digest
+    assert case.raw == fr_body
+    assert run_case(case).outcome is Outcome.UPSTREAM_TRUNCATED
+
+
+def test_synthetic_case_must_be_marked_and_unstamped(tmp_path: Path) -> None:
+    _write_case(tmp_path, "plain", {"expected": {"outcome": "ok"}})
+    with pytest.raises(ValueError, match="synthetic"):
+        load_cases(tmp_path, source="synthetic")
+
+
+def test_case_needs_exactly_one_body_file(tmp_path: Path) -> None:
+    (tmp_path / "x.expected.json").write_text(json.dumps({"synthetic": True, "expected": {}}))
+    with pytest.raises(ValueError, match="exactly one"):
+        load_cases(tmp_path, source="synthetic")
+    _write_case(tmp_path, "x", {"synthetic": True, "expected": {}})
+    (tmp_path / "x.http").write_bytes(b"HTTP/1.1 500 x\r\n\r\n")
+    with pytest.raises(ValueError, match="exactly one"):
+        load_cases(tmp_path, source="synthetic")
+
+
+def test_loader_rejects_unknown_source_and_non_object_json(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="source"):
+        load_cases(tmp_path, source="other")
+    (tmp_path / "x.sse").write_bytes(b"")
+    (tmp_path / "x.expected.json").write_text("[1]")
+    with pytest.raises(ValueError, match="JSON object"):
+        load_cases(tmp_path, source="synthetic")
+
+
+# --------------------------------------------------------------------------------------------
+# the taxonomy and the result type
+
+
+def test_outcome_names_and_values_are_the_shared_contract() -> None:
+    assert {o.name: o.value for o in Outcome} == {
+        "OK": "ok",
+        "LENGTH_TRUNCATED": "length_truncated",
+        "UPSTREAM_TRUNCATED": "upstream_truncated",
+        "EMPTY_VISIBLE_ANSWER": "empty_visible_answer",
+        "ERROR": "error",
+        "TIMEOUT": "timeout",
+        "SHED": "shed",
+        "RATE_LIMITED": "rate_limited",
+    }
+    assert Outcome("ok") is Outcome.OK
+    assert isinstance(Outcome.OK, str)
+
+
+def test_stream_result_is_frozen_and_serialises() -> None:
+    r = StreamResult(outcome=Outcome.OK)
+    with pytest.raises(AttributeError):
+        r.outcome = Outcome.ERROR  # type: ignore[misc]
+    d = r.to_dict()
+    assert d["outcome"] == "ok"
+    assert json.loads(json.dumps(d))["http_status"] == 200
+
+
+# --------------------------------------------------------------------------------------------
+# frame parsing
+
+
+def test_role_only_and_empty_content_frames_are_not_tokens() -> None:
+    r = _score(
+        _stream(
+            _frame({"role": "assistant", "content": ""}),
+            _frame({"content": ""}),
+            _frame({}, "stop"),
+            DONE,
+        )
+    )
+    assert r.client_tokens == 0
+    assert r.ttft_first_s is None
+    assert r.outcome is Outcome.EMPTY_VISIBLE_ANSWER
+
+
+def test_reasoning_and_reasoning_content_keys_both_count() -> None:
+    r = _score(
+        _stream(
+            _frame({"reasoning_content": "a"}),
+            _frame({"reasoning": "b"}),
+            _frame({"content": "c"}),
+            _frame({}, "stop"),
+            DONE,
+        )
+    )
+    assert (r.reasoning_tokens, r.visible_tokens, r.client_tokens) == (2, 1, 3)
+
+
+def test_completions_style_text_field_counts_as_visible() -> None:
+    body = b'data: {"choices":[{"index":0,"text":"hi","finish_reason":null}]}\n\n'
+    r = _score(body + _frame({}, "stop") + DONE)
+    assert r.visible_tokens == 1
+
+
+def test_boundary_chunk_with_both_kinds_counts_as_visible() -> None:
+    r = _score(
+        _stream(_frame({"reasoning_content": "a", "content": "b"}), _frame({}, "stop"), DONE)
+    )
+    assert (r.reasoning_tokens, r.visible_tokens) == (0, 1)
+    assert r.ttft_reasoning_s is not None
+    assert r.ttft_visible_s is not None
+
+
+def test_only_choice_index_zero_is_scored() -> None:
+    frame = (
+        b'data: {"choices":[{"index":1,"delta":{"content":"x"}},'
+        b'{"index":0,"delta":{"content":"y"}}]}\n\n'
+    )
+    only_other = b'data: {"choices":[{"index":1,"delta":{"content":"x"}}]}\n\n'
+    r = _score(frame + only_other + _frame({}, "stop") + DONE)
+    assert r.client_tokens == 1
+
+
+def test_choice_without_index_is_positional() -> None:
+    body = b'data: {"choices":[{"delta":{"content":"y"}},{"delta":{"content":"z"}}]}\n\n'
+    assert _score(body).client_tokens == 1
+
+
+def test_non_dict_choices_and_deltas_are_tolerated() -> None:
+    odd = [
+        b'data: {"choices":"nope"}\n\n',
+        b'data: {"choices":[1,null]}\n\n',
+        b'data: {"choices":[{"index":0,"delta":"x"}]}\n\n',
+        b'data: {"choices":[{"index":0,"delta":{"content":5,"tool_calls":[]}}]}\n\n',
+        b'data: {"choices":[{"index":0,"finish_reason":5}]}\n\n',
+        b'data: {"usage":"x"}\n\n',
+        b'data: {"usage":{"completion_tokens":true}}\n\n',
+    ]
+    r = _score(b"".join(odd))
+    assert r.client_tokens == 0
+    assert r.n_malformed_frames == 0
+    assert r.usage_missing
+    assert r.finish_reason is None
+
+
+def test_data_after_done_is_ignored() -> None:
+    r = _score(
+        _stream(_frame({"content": "a"}), _frame({}, "stop"), DONE, _frame({"content": "z"}))
+    )
+    assert r.client_tokens == 1
+    assert r.saw_done
+
+
+def test_feed_after_finish_is_ignored_and_finish_is_idempotent() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(_stream(_frame({"content": "a"}), _frame({}, "stop"), DONE), 0.1)
+    first = p.finish(0.2)
+    p.feed(_frame({"content": "b"}), 0.3)
+    assert p.finish(5.0) is first
+
+
+def test_invalid_utf8_and_deep_nesting_never_raise() -> None:
+    r = _score(b'data: {"x":"\xff\xfe"}\n\n' + b"data: " + b"[" * 100000 + b"\n\n")
+    assert r.n_malformed_frames >= 1
+    assert r.outcome is Outcome.UPSTREAM_TRUNCATED
+
+
+def test_non_field_lines_are_malformed_but_whitespace_is_not() -> None:
+    r = _score(b"   \n\t\n\n: comment\nevent: x\nid: 1\nretry: 5\ndata\ndata:\n{}\n")
+    assert r.n_malformed_frames == 1  # only the bare `{}` line
+
+
+def test_trailing_partial_done_line_counts_at_finish() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(_stream(_frame({"content": "a"}), _frame({}, "stop")) + b"data: [DONE]", 0.1)
+    assert p.finish(0.2).outcome is Outcome.OK
+
+
+def test_crlf_split_between_chunks_is_one_line_ending() -> None:
+    a = StreamParser(started_at=0.0)
+    for piece in (b"data: [DONE]\r", b"\n"):
+        a.feed(piece, 0.1)
+    assert a.finish(0.2).saw_done
+    b = StreamParser(started_at=0.0)
+    b.feed(b"data: [DONE]\r", 0.1)
+    assert b.finish(0.2).saw_done
+
+
+def test_a_frame_counts_when_its_terminator_arrives_even_if_it_is_a_lone_cr() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(b'data: {"choices":[{"index":0,"delta":{"content":"a"}}]}', 1.0)
+    p.feed(b"\r", 2.0)
+    p.feed(b"\n", 3.0)
+    assert p.finish(4.0).ttft_first_s == 2.0
+
+
+def test_clock_going_backwards_is_clamped() -> None:
+    p = StreamParser(started_at=10.0)
+    p.feed(_frame({"content": "a"}), 11.0)
+    p.feed(_frame({"content": "b"}), 10.5)
+    r = p.finish(12.0)
+    assert r.ttft_first_s == pytest.approx(1.0)
+    assert r.inter_chunk_s == (0.0,)
+    q = StreamParser(started_at=10.0)
+    q.feed(_frame({"content": "a"}), 5.0)  # before the send time
+    assert q.finish(12.0).ttft_first_s == 0.0
+
+
+# --------------------------------------------------------------------------------------------
+# token attribution and the ITL estimator
+
+
+def test_continuous_usage_attributes_tokens_from_the_usage_delta() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(_frame({"content": "a"}, usage={"completion_tokens": 4}), 1.0)
+    p.feed(_frame({"content": "b"}, usage={"completion_tokens": 6}), 1.2)
+    p.feed(_frame({"content": "c"}, usage={"completion_tokens": 10}), 1.6)
+    p.feed(_frame({}, "stop") + DONE, 1.7)
+    r = p.finish(1.7)
+    assert r.continuous_usage
+    assert r.chunk_tokens == (4, 2, 4)
+    assert r.client_tokens == 10
+    assert r.usage_completion_tokens == 10
+    assert r.token_discrepancy == 0
+    # ITL: each chunk's gap divided by its token count, repeated once per token.
+    assert r.itl_samples_s == pytest.approx((0.1, 0.1, 0.1, 0.1, 0.1, 0.1), abs=1e-9)
+    assert len(r.itl_samples_s) == r.client_tokens - r.chunk_tokens[0]
+    assert r.inter_chunk_s == pytest.approx((0.2, 0.4), abs=1e-9)
+
+
+def test_leftover_usage_between_chunks_joins_the_next_chunk() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(_frame({"content": "a"}, usage={"completion_tokens": 2}), 1.0)
+    p.feed(_frame({}, usage={"completion_tokens": 5}), 1.1)  # tokens whose text was held back
+    p.feed(_frame({"content": "b"}, usage={"completion_tokens": 6}), 1.2)
+    r = p.finish(1.3)
+    assert r.chunk_tokens == (2, 4)
+
+
+def test_non_increasing_usage_still_counts_at_least_one_token() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(_frame({"content": "a"}, usage={"completion_tokens": 3}), 1.0)
+    p.feed(_frame({"content": "b"}, usage={"completion_tokens": 3}), 1.1)
+    assert p.finish(1.2).chunk_tokens == (3, 1)
+
+
+def test_partial_usage_falls_back_to_frame_counting() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(_frame({"content": "a"}), 1.0)
+    p.feed(_frame({"content": "b"}, usage={"completion_tokens": 9}), 1.1)
+    r = p.finish(1.2)
+    assert not r.continuous_usage
+    assert r.chunk_tokens == (1, 1)
+    assert r.itl_samples_s == ()
+    assert r.usage_completion_tokens == 9
+    assert r.token_discrepancy == 7
+
+
+def test_frame_counting_estimate_is_reconciled_with_final_usage() -> None:
+    body = _stream(
+        _frame({"content": "a"}),
+        _frame({"content": "bcd"}),  # three tokens in one delta, invisible without usage deltas
+        _frame({}, "stop"),
+        b'data: {"choices":[],"usage":{"completion_tokens":4,'
+        b'"completion_tokens_details":{"reasoning_tokens":0}}}\n\n',
+        DONE,
+    )
+    r = _score(body)
+    assert r.client_tokens == 2
+    assert r.usage_completion_tokens == 4
+    assert r.usage_reasoning_tokens == 0
+    assert r.token_discrepancy == 2
+    assert not r.usage_missing
+
+
+def test_usage_missing_is_flagged() -> None:
+    r = _score(_stream(_frame({"content": "a"}), _frame({}, "stop"), DONE))
+    assert r.usage_missing
+    assert r.usage_completion_tokens is None
+    assert r.token_discrepancy is None
+    assert r.outcome is Outcome.OK
+
+
+def test_ttft_variants_and_e2e() -> None:
+    p = StreamParser(started_at=100.0)
+    p.feed(_frame({"role": "assistant"}), 100.1)
+    p.feed(_frame({"reasoning_content": "x"}), 100.5)
+    p.feed(_frame({"content": "y"}), 101.5)
+    p.feed(_frame({"content": "z"}), 102.0)
+    p.feed(_frame({}, "stop") + DONE, 102.5)
+    r = p.finish(102.5)
+    assert r.ttft_first_s == pytest.approx(0.5)
+    assert r.ttft_reasoning_s == pytest.approx(0.5)
+    assert r.ttft_visible_s == pytest.approx(1.5)
+    assert r.e2e_s == pytest.approx(2.0)
+    assert r.elapsed_s == pytest.approx(2.5)
+    assert r.chunk_times_s == pytest.approx((0.5, 1.5, 2.0))
+    assert r.inter_chunk_s == pytest.approx((1.0, 0.5))
+
+
+# --------------------------------------------------------------------------------------------
+# classification
+
+
+def test_ok_requires_done_even_after_a_finish_reason() -> None:
+    r = _score(_stream(_frame({"content": "a"}), _frame({}, "stop")))
+    assert r.finish_reason == "stop"
+    assert r.outcome is Outcome.UPSTREAM_TRUNCATED
+
+
+def test_done_without_finish_reason_is_truncated() -> None:
+    assert _score(_stream(_frame({"content": "a"}), DONE)).outcome is Outcome.UPSTREAM_TRUNCATED
+
+
+def test_unknown_finish_reason_is_an_error() -> None:
+    r = _score(_stream(_frame({"content": "a"}), _frame({}, "content_filter"), DONE))
+    assert r.outcome is Outcome.ERROR
+    assert r.error_type == "finish_content_filter"
+
+
+def test_stop_with_no_content_is_empty_unless_a_fixed_length_workload() -> None:
+    body = _stream(_frame({"role": "assistant"}), _frame({}, "stop"), DONE)
+    assert _score(body).outcome is Outcome.EMPTY_VISIBLE_ANSWER
+    assert _score(body, expect_length_stop=True).outcome is Outcome.OK
+
+
+def test_tool_calls_finish_without_tool_deltas_is_empty() -> None:
+    assert _score(_stream(_frame({}, "tool_calls"), DONE)).outcome is Outcome.EMPTY_VISIBLE_ANSWER
+
+
+def test_length_is_ok_only_when_a_length_stop_is_expected() -> None:
+    body = _stream(
+        _frame({"content": "a"}),
+        _frame({}, "length"),
+        b'data: {"choices":[],"usage":{"completion_tokens":4}}\n\n',
+        DONE,
+    )
+    assert _score(body).outcome is Outcome.LENGTH_TRUNCATED
+    assert _score(body, expect_length_stop=True).outcome is Outcome.OK
+    assert _score(body, expect_length_stop=True, requested_max_tokens=4).outcome is Outcome.OK
+    assert _score(body, expect_length_stop=True, requested_max_tokens=5).outcome is (
+        Outcome.LENGTH_TRUNCATED
+    )
+
+
+def test_length_without_usage_cannot_prove_a_short_stop() -> None:
+    body = _stream(_frame({"content": "a"}), _frame({}, "length"), DONE)
+    assert _score(body, expect_length_stop=True, requested_max_tokens=99).outcome is Outcome.OK
+
+
+def test_error_frame_beats_a_clean_looking_finish() -> None:
+    body = _stream(
+        _frame({"content": "a"}),
+        _frame({}, "stop"),
+        b'data: {"error":{"type":"oops","message":"m"}}\n\n',
+        DONE,
+    )
+    r = _score(body)
+    assert r.outcome is Outcome.ERROR
+    assert r.error_type == "oops"
+
+
+def test_error_frame_shapes() -> None:
+    assert _score(b'data: {"error":"boom"}\n\n').error_type == "error"
+    assert _score(b'data: {"error":{"message":"m"}}\n\n').error_type == "error"
+    assert _score(b'data: {"error":null}\n\n').outcome is Outcome.UPSTREAM_TRUNCATED
+
+
+def test_first_error_wins() -> None:
+    body = b'data: {"error":{"type":"a"}}\n\ndata: {"error":{"type":"b"}}\n\n'
+    assert _score(body).error_type == "a"
+
+
+def test_transport_failure_classification() -> None:
+    p = StreamParser(started_at=0.0)
+    p.finish(0.5, eof=False)
+    q = StreamParser(started_at=0.0)
+    assert q.finish(0.5, eof=False).outcome is Outcome.ERROR
+    assert q.finish(0.5, eof=False).error_type == "transport_error"
+    # bytes had started to arrive: the stream was cut, not refused
+    r = StreamParser(started_at=0.0)
+    r.feed(_frame({"content": "a"}), 0.1)
+    assert r.finish(0.5, eof=False).outcome is Outcome.UPSTREAM_TRUNCATED
+    # a clean close with zero bytes is a (very) truncated stream
+    s = StreamParser(started_at=0.0)
+    assert s.finish(0.5, eof=True).outcome is Outcome.UPSTREAM_TRUNCATED
+
+
+# --------------------------------------------------------------------------------------------
+# timeouts: whole-request deadline, injected clock
+
+
+def test_trickling_stream_times_out_against_the_whole_request_deadline() -> None:
+    p = StreamParser(started_at=0.0, deadline_s=3.0)
+    for i in range(1, 10):  # one token per second, each well inside any per-read timeout
+        p.feed(_frame({"content": str(i)}), float(i))
+    r = p.finish(10.0)
+    assert r.outcome is Outcome.TIMEOUT
+    assert r.client_tokens == 3  # the frames at t=1,2,3; t=4 is past the deadline
+    assert r.e2e_s == pytest.approx(3.0)
+
+
+def test_deadline_is_strictly_greater_than() -> None:
+    p = StreamParser(started_at=0.0, deadline_s=3.0)
+    p.feed(_stream(_frame({"content": "a"}), _frame({}, "stop"), DONE), 3.0)
+    assert p.finish(3.0).outcome is Outcome.OK
+
+
+def test_stalled_stream_times_out_at_finish() -> None:
+    p = StreamParser(started_at=0.0, deadline_s=30.0)
+    p.feed(_frame({"content": "a"}), 1.0)
+    r = p.finish(30.5, eof=False)
+    assert r.outcome is Outcome.TIMEOUT
+    assert r.client_tokens == 1
+
+
+def test_completed_stream_is_not_a_timeout_when_finish_is_called_late() -> None:
+    p = StreamParser(started_at=0.0, deadline_s=5.0)
+    p.feed(_stream(_frame({"content": "a"}), _frame({}, "stop"), DONE), 1.0)
+    assert p.finish(99.0).outcome is Outcome.OK
+
+
+def test_timeout_discards_late_data_even_if_it_carries_done() -> None:
+    p = StreamParser(started_at=0.0, deadline_s=5.0)
+    p.feed(_frame({"content": "a"}), 1.0)
+    p.feed(_stream(_frame({}, "stop"), DONE), 6.0)
+    r = p.finish(6.0)
+    assert r.outcome is Outcome.TIMEOUT
+    assert not r.saw_done
+    p.feed(b"more", 7.0)  # latched: ignored
+    assert p.finish(7.0) is r
+
+
+def test_no_deadline_means_no_timeout() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(_frame({"content": "a"}), 1e9)
+    assert p.finish(1e9).outcome is Outcome.UPSTREAM_TRUNCATED
+
+
+# --------------------------------------------------------------------------------------------
+# HTTP errors
+
+
+def _err(status: int, body: bytes) -> StreamResult:
+    return protocol.classify_http_error(status, body, started_at=1.0, now=1.25)
+
+
+def test_429_service_overloaded_is_shed() -> None:
+    r = _err(429, b'{"error":{"type":"service_overloaded","message":"x"}}')
+    assert r.outcome is Outcome.SHED
+    assert r.http_status == 429
+    assert r.error_type == "service_overloaded"
+    assert r.elapsed_s == pytest.approx(0.25)
+    assert r.e2e_s is None
+    assert r.usage_missing
+
+
+def test_429_rate_limit_exceeded_is_rate_limited() -> None:
+    r = _err(429, b'{"error":{"type":"rate_limit_exceeded"}}')
+    assert r.outcome is Outcome.RATE_LIMITED
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"not json",
+        b"[1]",
+        b'{"error":"x"}',
+        b'{"detail":"slow down"}',
+        b'{"error":{"type":"x"}}',
+    ],
+)
+def test_other_or_unparseable_429_is_shed_because_it_counts_against_the_service(
+    body: bytes,
+) -> None:
+    assert _err(429, body).outcome is Outcome.SHED
+
+
+def test_top_level_type_is_read_when_error_object_is_absent() -> None:
+    assert _err(429, b'{"type":"rate_limit_exceeded"}').outcome is Outcome.RATE_LIMITED
+
+
+@pytest.mark.parametrize("status", [400, 401, 404, 500, 502, 503, 504, 200, 302])
+def test_other_statuses_are_errors(status: int) -> None:
+    r = _err(status, b"")
+    assert r.outcome is Outcome.ERROR
+    assert r.http_status == status
+    assert r.error_type == f"http_{status}"
+
+
+def test_error_status_keeps_the_body_error_type() -> None:
+    assert _err(503, b'{"error":{"type":"gateway_saturated"}}').error_type == "gateway_saturated"
+
+
+def test_negative_elapsed_is_clamped() -> None:
+    r = protocol.classify_http_error(500, b"", started_at=5.0, now=1.0)
+    assert r.elapsed_s == 0.0
+
+
+def test_parse_http_response() -> None:
+    raw = b'HTTP/1.1 429 Too Many Requests\r\nx: y\r\n\r\n{"a":1}'
+    assert protocol.parse_http_response(raw) == (429, b'{"a":1}')
+    assert protocol.parse_http_response(b"HTTP/1.1 503\n\nbody\n\nmore") == (503, b"body\n\nmore")
+    assert protocol.parse_http_response(b"HTTP/1.1 500 oops") == (500, b"")
+    for bad in (b"", b"garbage\r\n\r\n", b"HTTP/1.1 abc\r\n\r\n"):
+        with pytest.raises(ValueError, match="HTTP"):
+            protocol.parse_http_response(bad)
+
+
+# --------------------------------------------------------------------------------------------
+# parse_stream and replay
+
+
+def test_parse_stream_replays_timestamped_chunks() -> None:
+    chunks = [
+        (1.0, _frame({"content": "a"})),
+        (2.0, _frame({"content": "b"})),
+        (2.5, _stream(_frame({}, "stop"), DONE)),
+    ]
+    r = protocol.parse_stream(chunks, started_at=0.0)
+    assert r.outcome is Outcome.OK
+    assert r.elapsed_s == pytest.approx(2.5)
+    assert r.inter_chunk_s == (1.0,)
+
+
+def test_parse_stream_end_time_and_eof_override() -> None:
+    chunks = [(1.0, _frame({"content": "a"}))]
+    r = protocol.parse_stream(chunks, started_at=0.0, deadline_s=5.0, end_s=9.0, eof=False)
+    assert r.outcome is Outcome.TIMEOUT
+    q = protocol.parse_stream([], started_at=2.0)
+    assert q.outcome is Outcome.UPSTREAM_TRUNCATED
+    assert q.elapsed_s == 0.0
+
+
+def test_parse_stream_passes_length_arguments_through() -> None:
+    chunks = [(1.0, _stream(_frame({"content": "a"}), _frame({}, "length"), DONE))]
+    assert protocol.parse_stream(chunks, started_at=0.0).outcome is Outcome.LENGTH_TRUNCATED
+    r = protocol.parse_stream(chunks, started_at=0.0, expect_length_stop=True)
+    assert r.outcome is Outcome.OK
+
+
+def test_build_replay_defaults_to_ten_millisecond_events() -> None:
+    body = b"data: a\n\ndata: b\r\n\r\n\n: c\r\r"
+    sched = protocol.build_replay(body)
+    assert [t for t, _ in sched.chunks] == pytest.approx([0.01, 0.02, 0.03])
+    assert b"".join(c for _, c in sched.chunks) == body
+    assert sched.finish_t is None
+    assert sched.eof is True
+
+
+def test_build_replay_leading_blank_lines_join_the_first_event() -> None:
+    sched = protocol.build_replay(b"\n\ndata: a\n\ndata: b\n\n")
+    assert len(sched.chunks) == 2
+    assert sched.chunks[0][1].startswith(b"\n\n")
+
+
+def test_build_replay_explicit_times_chunks_and_finish() -> None:
+    body = b"data: a\n\ndata: b\n\n"
+    sched = protocol.build_replay(body, {"times": [1.0, 2.0], "finish_t": 9.0, "eof": False})
+    assert sched.chunks[1][0] == 2.0
+    assert sched.finish_t == 9.0
+    assert sched.eof is False
+    cut = protocol.build_replay(body, {"chunks": [{"end": 3, "t": 0.5}, {"end": 5, "t": 0.6}]})
+    assert [c for _, c in cut.chunks] == [body[:3], body[3:5], body[5:]]
+    assert [t for t, _ in cut.chunks] == [0.5, 0.6, 0.6]  # remainder arrives with the last cut
+
+
+def test_build_replay_rejects_inconsistent_timing() -> None:
+    body = b"data: a\n\n"
+    with pytest.raises(ValueError, match="times"):
+        protocol.build_replay(body, {"times": [1.0, 2.0]})
+    with pytest.raises(ValueError, match="increasing"):
+        protocol.build_replay(body, {"chunks": [{"end": 5, "t": 1.0}, {"end": 4, "t": 2.0}]})
+    with pytest.raises(ValueError, match="past the end"):
+        protocol.build_replay(body, {"chunks": [{"end": 99, "t": 1.0}]})
+
+
+def test_replay_helper_offsets_by_started_at() -> None:
+    body = _stream(_frame({"content": "a"}), _frame({}, "stop"), DONE)
+    r = protocol.replay(body, {"times": [1.0, 2.0, 3.0]}, started_at=50.0)
+    assert r.ttft_first_s == pytest.approx(1.0)
+
+
+# --------------------------------------------------------------------------------------------
+# the replay command line (used by docs/cookbook/01-score-a-stream.md)
+
+SYN = Path(__file__).parent / "fixtures" / "sse" / "synthetic"
+
+
+def test_cli_text_output(capsys: pytest.CaptureFixture[str]) -> None:
+    assert protocol.main(["--replay", str(SYN / "reasoning_then_answer.sse")]) == 0
+    out = capsys.readouterr().out
+    assert "outcome: ok" in out
+    assert "finish_reason: stop" in out
+    assert "ttft_first_s: 0.0200" in out
+    assert "ttft_visible_s: 0.0400" in out
+    assert "tokens: client=4 reasoning=2 visible=2" in out
+    assert "inter_chunk_s: n=3" in out
+
+
+def test_cli_json_output_and_sidecar_params(capsys: pytest.CaptureFixture[str]) -> None:
+    assert protocol.main(["--replay", str(SYN / "timeout_trickle.sse"), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["outcome"] == "timeout"  # the deadline came from the expected.json params
+
+
+def test_cli_flags_override_params(capsys: pytest.CaptureFixture[str]) -> None:
+    path = str(SYN / "finish_length_short.sse")
+    assert protocol.main(["--replay", path, "--json", "--max-tokens", "3"]) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "ok"
+    assert protocol.main(["--replay", path, "--json", "--no-expect-length-stop"]) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "length_truncated"
+    assert (
+        protocol.main(["--replay", str(SYN / "timeout_trickle.sse"), "--json", "--deadline", "60"])
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["outcome"] != "timeout"
+
+
+def test_cli_http_fixture(capsys: pytest.CaptureFixture[str]) -> None:
+    assert protocol.main(["--replay", str(SYN / "http_429_shed.http")]) == 0
+    out = capsys.readouterr().out
+    assert "outcome: shed" in out
+    assert "http_status: 429" in out
+    assert "ttft_first_s: none" in out
+
+
+def test_cli_bare_file_without_sidecars(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    f = tmp_path / "x.sse"
+    f.write_bytes(_stream(_frame({"content": "a"}), _frame({}, "stop"), DONE))
+    assert protocol.main(["--replay", str(f)]) == 0
+    assert "outcome: ok" in capsys.readouterr().out
+
+
+def test_cli_reports_a_missing_file(capsys: pytest.CaptureFixture[str]) -> None:
+    assert protocol.main(["--replay", "/nonexistent/none.sse"]) == 2
+    assert "cannot read" in capsys.readouterr().err
+
+
+def test_cli_reports_bad_timing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    f = tmp_path / "x.sse"
+    f.write_bytes(b"data: [DONE]\n\n")
+    (tmp_path / "x.timing.json").write_text(json.dumps({"times": [1, 2, 3]}))
+    assert protocol.main(["--replay", str(f)]) == 2
+    assert "times" in capsys.readouterr().err
+
+
+def test_cli_reports_a_non_object_sidecar(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    f = tmp_path / "x.sse"
+    f.write_bytes(b"data: [DONE]\n\n")
+    (tmp_path / "x.expected.json").write_text("[1]")
+    assert protocol.main(["--replay", str(f)]) == 2
+    assert "JSON object" in capsys.readouterr().err
+
+
+def test_module_entry_point_runs_as_a_command() -> None:
+    import subprocess
+    import sys
+
+    root = Path(__file__).parent.parent
+    proc = subprocess.run(
+        [sys.executable, "-m", "harness.protocol", "--replay", str(SYN / "normal_answer.sse")],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "outcome: ok" in proc.stdout

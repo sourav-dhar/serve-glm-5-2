@@ -1,0 +1,42 @@
+{
+  "description": "Chunks carry 3, 2 and 4 tokens (as under MTP); every frame has cumulative usage. Per-chunk counts come from the usage delta; ITL is gap / tokens repeated per token.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": true,
+    "continuous_usage": true,
+    "outcome": "ok",
+    "finish_reason": "stop",
+    "ttft_first_s": 0.1,
+    "ttft_reasoning_s": null,
+    "ttft_visible_s": 0.1,
+    "e2e_s": 0.22,
+    "inter_chunk_s": [
+      0.04,
+      0.08
+    ],
+    "itl_samples_s": [
+      0.02,
+      0.02,
+      0.02,
+      0.02,
+      0.02,
+      0.02
+    ],
+    "client_tokens": 9,
+    "reasoning_tokens": 0,
+    "visible_tokens": 9,
+    "usage_completion_tokens": 9,
+    "token_discrepancy": 0,
+    "usage_missing": false,
+    "n_chunks": 6,
+    "chunk_tokens": [
+      3,
+      2,
+      4
+    ]
+  }
+}

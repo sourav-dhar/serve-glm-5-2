@@ -1,0 +1,25 @@
+{
+  "description": "Stopped by the token cap when a stop was expected.",
+  "synthetic": true,
+  "params": {},
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": true,
+    "continuous_usage": false,
+    "outcome": "length_truncated",
+    "finish_reason": "length",
+    "ttft_first_s": 0.02,
+    "ttft_visible_s": 0.02,
+    "e2e_s": 0.03,
+    "inter_chunk_s": [
+      0.01
+    ],
+    "client_tokens": 2,
+    "visible_tokens": 2,
+    "usage_completion_tokens": 2,
+    "token_discrepancy": 0,
+    "n_chunks": 5
+  }
+}
