@@ -52,7 +52,7 @@ Tiers are defined here, once. The `tier:*` issue labels, the ROADMAP and `CLAUDE
 
 ### Monthly budget gates
 
-* At most **$30 per Modal account per month**, and about **$100 in total** over about two months, from free credit only. The ROADMAP table assigns each WP to an account and a month; the overflow of a month moves to the next month and nothing is dropped.
+* At most **$30 per Modal account per month**, and about **$100 in total** over about two months, from free credit only. The ROADMAP's month-by-month budget table assigns each WP to an account and a month; the overflow of a month moves to the next month and nothing is dropped.
 * The user sets a hard $30 Workspace budget in each account before the first paid run. That budget is a backstop, not the gate: the gate is `make preflight`, which refuses a run whose maximum bill exceeds the remaining credit entered for that account.
 * Every spend is recorded in `docs/budget/ledger.csv`. A month that is on course to exceed its gate stops paid work and opens a decision issue instead.
 * Modal rates are not copied into this plan. They are pinned, dated and cited in [FACTS.md](../FACTS.md) and are re-checked on run day.

@@ -148,9 +148,11 @@ were run at different dates by different parties, so the two are not interchange
 ### 1.2 Hosted API pricing (REF, provider-dependent)
 
 We serve the open weights ourselves. A hosted endpoint is only the cost baseline against which
-the self-hosted cost per million SLO-compliant output tokens is compared. The analysis reads
+the self-hosted cost per million SLO-compliant output tokens is compared. The analysis will read
 `data/hosted_prices.json` (the same values as this table, with `source`, `retrieved_at` and the
-input/output mix as fields); a test checks that this section and the file agree. All prices are
+input/output mix as fields; the loader is WP-07); a test checks that each price in the file agrees
+with a row of this table. Until WP-07, `analysis/cost_per_goodput.py` still carries the older
+hosted-price constants of the previous model generation. Those are not FACTS numbers and must not be published. All prices are
 US dollars per million tokens, retrieved 2026-12-04.
 
 | Item | Input | Output | Label | Source |

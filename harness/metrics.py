@@ -14,6 +14,10 @@ The goodput rule, stated once:
     denominator as a failed request; success among admitted requests is reported
     alongside it. Success rate and goodput are reported side by side so shedding is
     visible as shedding, not as a crash.
+
+    Status: `summarize` reports `success_rate` (completed over offered, so a 429 already
+    counts against it) and the raw `shed` count. The admitted-only success figure
+    named above is added in WP-04.
 """
 
 from __future__ import annotations

@@ -103,7 +103,7 @@ See `docs/budget/ledger.csv` (created in WP-07). Total to date: $0.
   - The licence is MIT-like with a security-review clause for very large model-as-a-service operators. It does not restrict publishing benchmarks.
   - Thinking is **always on**: only `reasoning_effort` low, high or max.
   - The vLLM recipe needs `--tokenizer-mode glm5_next`, `VLLM_USE_RUST_FRONTEND=1` and a build containing PR #62424. Use ≥ v0.29 (FlashMLA OOM fix).
-  - NVFP4: the NVIDIA checkpoint is SGLang-only; vLLM uses `Inferact/GLM-5.3-NVFP4`.
+  - NVFP4: the NVIDIA checkpoint is reported to be SGLang-only (unverified, FACTS §7 lists it as not yet pinned); vLLM uses `Inferact/GLM-5.3-NVFP4`.
 - **Proxies.**
   - `zai-org/GLM-4.7-Flash`: BF16 only (58 GiB), MIT, MTP. It has the **identical `tokenizer.json` and the same `glm47` tool-call parser as GLM-5.3** (its reasoning parser is `glm45`; see FACTS §1) and fits on 1×H200. It is the **primary proxy**.
   - `Qwen/Qwen3.6-35B-A3B-FP8` plus `nvidia/Qwen3.6-35B-A3B-NVFP4`: the NVFP4 is mixed precision with a BF16 parent. Use it **only** for the weight-precision study and a secondary capacity curve. Its linear-attention hybrid behaves differently for prefix caching and KV.

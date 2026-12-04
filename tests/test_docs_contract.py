@@ -591,21 +591,71 @@ def test_hosted_prices_file_has_the_agreed_shape() -> None:
         assert is_iso_date(p["retrieved_at"]), f"{where}.retrieved_at must be an ISO date"
 
 
+def prices_without_a_matching_facts_row(data: dict[str, Any], sec: str) -> list[str]:
+    """Price entries with no table row in the section that agrees with them.
+
+    A row agrees when it contains the entry's source URL and has one cell equal to the input
+    price and another equal to the output price (a leading ``$`` is ignored), so swapping two
+    prices, or changing one to a number that happens to appear elsewhere, is detected.
+    """
+    rows = [line for line in sec.splitlines() if line.lstrip().startswith("|")]
+
+    def cell_values(row: str) -> set[float]:
+        values: set[float] = set()
+        for cell in row.strip().strip("|").split("|"):
+            m = re.fullmatch(r"\s*\$?(\d+(?:\.\d+)?)\s*", cell.replace(",", ""))
+            if m:
+                values.add(float(m.group(1)))
+        return values
+
+    missing = []
+    for p in data["prices"]:
+        want_in, want_out = float(p["usd_per_million_input"]), float(p["usd_per_million_output"])
+        ok = any(
+            p["source"].rstrip("/") in row
+            and any(abs(v - want_in) < 1e-9 for v in cell_values(row))
+            and any(abs(v - want_out) < 1e-9 for v in cell_values(row))
+            for row in rows
+        )
+        if not ok:
+            missing.append(f"{p['provider']} (in {want_in}, out {want_out})")
+    return missing
+
+
+def facts_section_1_2() -> str:
+    sec = section(read("FACTS.md"), lambda h: re.search(r"\b1\.2\b", h.title) is not None)
+    assert sec is not None, "FACTS.md needs a heading containing '1.2' (hosted prices)"
+    return sec
+
+
 def test_hosted_prices_agree_with_facts_section_1_2() -> None:
     data = load_prices()
-    facts = read("FACTS.md")
-    sec = section(facts, lambda h: re.search(r"\b1\.2\b", h.title) is not None)
-    assert sec is not None, "FACTS.md needs a heading containing '1.2' (hosted prices)"
-    shown = {float(x) for x in re.findall(r"\d+\.\d+", sec.replace(",", ""))}
-    bad = []
+    bad = prices_without_a_matching_facts_row(data, facts_section_1_2())
+    assert not bad, f"no FACTS 1.2 table row agrees (input, output and source URL) with: {bad}"
+    shown = {float(x) for x in re.findall(r"\d+\.\d+", facts_section_1_2().replace(",", ""))}
     for p in data["prices"]:
         for k, v in p.items():
             if k.startswith("usd_per_million_") and not any(abs(v - s) < 1e-9 for s in shown):
-                bad.append(f"{p['provider']} {k}={v}")
-    assert not bad, f"these prices are not written as decimals in FACTS section 1.2: {bad}"
+                raise AssertionError(f"{p['provider']} {k}={v} is not written in FACTS 1.2")
+    facts = read("FACTS.md")
     urls = {p["source"] for p in data["prices"]}
     absent = sorted(u for u in urls if u.rstrip("/") not in facts)
     assert not absent, f"these source URLs are not in FACTS.md: {absent}"
+
+
+def test_price_agreement_check_detects_a_swapped_price() -> None:
+    """Meta-test (code review): swapping two outputs must be reported, not tolerated."""
+    data = load_prices()
+    sec = facts_section_1_2()
+    assert prices_without_a_matching_facts_row(data, sec) == []
+    swapped = json.loads(json.dumps(data))
+    outs = [p for p in swapped["prices"] if "OpenRouter" in p["provider"]]
+    assert len(outs) >= 2, "the file needs at least two OpenRouter rows for this meta-test"
+    outs[0]["usd_per_million_output"], outs[1]["usd_per_million_output"] = (
+        outs[1]["usd_per_million_output"],
+        outs[0]["usd_per_million_output"],
+    )
+    assert len(prices_without_a_matching_facts_row(swapped, sec)) >= 2
 
 
 # ---------------------------------------------------------------------------------------------

@@ -30,10 +30,10 @@ notes:
     A request counts toward goodput only if it succeeded and stayed under both the
     TTFT bound (ttft_p95_ms) and the latency bound (e2e_p99_s). The distributional
     p95/p99 targets double as the per-request bound; see harness/metrics.py.
-  rate_429: >
-    A 429 response (shed or rate-limited) counts in the offered denominator as a failed request; success among admitted requests is reported alongside it.
   spike_behaviour: >
-    Under the 3x arrival-rate spike the service must queue and shed with clean 429s
-    while keeping goodput for admitted requests. Cascade failure, where every
+    Under the 3x arrival-rate burst (FACTS section 5.2) the service must queue and shed
+    with clean 429s while keeping goodput for admitted requests. The starter spike
+    profile triples closed-loop concurrency instead; it stands in until WP-06 builds
+    the arrival-rate burst, and its results are not burst results. Cascade failure, where every
     in-flight request misses the SLO and success rate collapses, is the outcome this
     SLO exists to prevent.
