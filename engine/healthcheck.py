@@ -59,9 +59,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--live", action="store_true", help="liveness: engine answers /health")
-    group.add_argument(
-        "--ready", action="store_true", help="readiness: engine can decode one token"
-    )
+    group.add_argument("--ready", action="store_true", help="readiness: engine can decode one token")
     parser.add_argument("--timeout", type=float, default=5.0)
     args = parser.parse_args()
 

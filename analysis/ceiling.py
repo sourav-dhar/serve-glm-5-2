@@ -17,8 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from harness.metrics import find_ceiling  # noqa: E402
-from harness.slo import load_slo  # noqa: E402
+from harness.metrics import find_ceiling                       # noqa: E402
+from harness.slo import load_slo                               # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -37,9 +37,7 @@ def main(argv=None) -> int:
     ceiling = find_ceiling(levels, slo)
 
     print(f"goodput target: {slo.goodput_fraction:.0%}")
-    print(
-        f"{'concurrency':>12} {'goodput':>9} {'success':>9} {'ttft_p95_ms':>12} {'e2e_p99_s':>10} {'slo':>5}"
-    )
+    print(f"{'concurrency':>12} {'goodput':>9} {'success':>9} {'ttft_p95_ms':>12} {'e2e_p99_s':>10} {'slo':>5}")
     for lv in levels:
         print(
             f"{lv['offered_concurrency']:>12} "

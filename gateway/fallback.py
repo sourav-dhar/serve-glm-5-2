@@ -19,8 +19,8 @@ OpenAI-compatible: whatever SSE frames vLLM emits are what the client receives.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from typing import AsyncIterator, List, Optional
 
 import httpx
 
@@ -41,13 +41,13 @@ class UpstreamError(Exception):
 class Upstream:
     name: str
     chat_url: str
-    api_key: str | None = None
+    api_key: Optional[str] = None
     kind: str = "self"  # "self" (vLLM pool) or "hosted" (API of last resort)
 
 
-def build_upstreams(config: Config) -> list[Upstream]:
+def build_upstreams(config: Config) -> List[Upstream]:
     """Ordered upstream list from config: self pools first, hosted fallback last."""
-    upstreams: list[Upstream] = []
+    upstreams: List[Upstream] = []
     for i, base in enumerate(config.pools):
         name = "primary" if i == 0 else f"pool-{i}"
         upstreams.append(
@@ -108,10 +108,10 @@ async def _open_stream(
 async def stream_chat(
     body: dict,
     *,
-    upstreams: list[Upstream],
+    upstreams: List[Upstream],
     policy: RetryPolicy,
     timeout: httpx.Timeout,
-    client: httpx.AsyncClient | None = None,
+    client: Optional[httpx.AsyncClient] = None,
 ) -> AsyncIterator[bytes]:
     """Forward ``body`` to the upstreams in order, streaming the winner's bytes.
 
@@ -123,7 +123,7 @@ async def stream_chat(
         client = httpx.AsyncClient(timeout=timeout)
 
     streamed_any = False
-    last_error: UpstreamError | None = None
+    last_error: Optional[UpstreamError] = None
     try:
         for idx, upstream in enumerate(upstreams):
             attempt = 0
@@ -158,10 +158,10 @@ async def stream_chat(
 async def complete_chat(
     body: dict,
     *,
-    upstreams: list[Upstream],
+    upstreams: List[Upstream],
     policy: RetryPolicy,
     timeout: httpx.Timeout,
-    client: httpx.AsyncClient | None = None,
+    client: Optional[httpx.AsyncClient] = None,
 ) -> dict:
     """Non-streaming forward: return the upstream's JSON completion.
 
@@ -172,7 +172,7 @@ async def complete_chat(
     owns_client = client is None
     if owns_client:
         client = httpx.AsyncClient(timeout=timeout)
-    last_error: UpstreamError | None = None
+    last_error: Optional[UpstreamError] = None
     try:
         for idx, upstream in enumerate(upstreams):
             headers = {"Content-Type": "application/json"}
@@ -191,8 +191,7 @@ async def complete_chat(
                     return resp.json()
                 except (UpstreamError, *_TRANSPORT_ERRORS) as exc:
                     last_error = (
-                        exc
-                        if isinstance(exc, UpstreamError)
+                        exc if isinstance(exc, UpstreamError)
                         else UpstreamError(f"{upstream.name} transport error: {exc}", status=503)
                     )
                     if is_retryable_status(last_error.status) and can_retry(policy, attempt, 0):

@@ -59,7 +59,23 @@ extend-exclude = ["*.egg-info"]
 
 [tool.ruff.format]
 # ruff 0.17 also formats Python code blocks in Markdown; the docs keep their own style.
-exclude = ["*.md"]
+# Legacy starter files are excluded until a later WP rewrites them (see per-file-ignores below).
+exclude = [
+  "*.md",
+  "analysis/ceiling.py",
+  "analysis/cost_per_goodput.py",
+  "analysis/goodput_curve.py",
+  "engine/healthcheck.py",
+  "gateway/app.py",
+  "gateway/fallback.py",
+  "gateway/retries.py",
+  "harness/load_client.py",
+  "harness/metrics.py",
+  "harness/mock_engine.py",
+  "harness/run_harness.py",
+  "tests/test_gateway.py",
+  "tests/test_slo_parser.py",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "C4"]
@@ -67,11 +83,22 @@ select = ["E", "F", "I", "B", "UP", "SIM", "C4"]
 # starter code and the digest matcher's report messages.
 ignore = ["E501"]
 
-# Starter code: changing these would alter behaviour or tracebacks, so they are left alone.
+# Legacy starter code, left untouched so this PR changes no starter lines (diff-cover counts every
+# reformatted line). Each file is removed from this list when a later WP rewrites it; new files get
+# no ignores. C408 and B904 are kept for behaviour/traceback reasons even after a rewrite.
 [tool.ruff.lint.per-file-ignores]
-"gateway/app.py" = ["C408"]  # dict(...) call kept as is
-"tests/test_gateway.py" = ["C408"]  # dict(...) call kept as is
-"gateway/shed.py" = ["B904"]  # raise inside except without `from`; would change the traceback
+"analysis/ceiling.py" = ["I001"]
+"analysis/goodput_curve.py" = ["I001"]
+"gateway/app.py" = ["C408", "F401", "UP045"]
+"gateway/auth.py" = ["UP006", "UP035", "UP045"]
+"gateway/config.py" = ["UP006", "UP035"]
+"gateway/fallback.py" = ["UP006", "UP035", "UP045"]
+"gateway/ratelimit.py" = ["UP006", "UP035"]
+"gateway/shed.py" = ["B904", "UP037"]
+"harness/load_client.py" = ["UP006", "UP035", "UP045"]
+"harness/metrics.py" = ["UP006", "UP035", "UP045"]
+"harness/run_harness.py" = ["I001"]
+"tests/test_gateway.py" = ["C408"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["gateway", "harness", "analysis"]

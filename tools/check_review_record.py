@@ -28,6 +28,8 @@ HEADING_TEXT = "independent review"
 
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
+# A trailing tool-attribution line is not review text; it must not pad a placeholder section.
+_FOOTER = re.compile(r"^.*Generated with \[Claude Code\].*$", re.IGNORECASE | re.MULTILINE)
 _PLACEHOLDER = re.compile(r"\b(?:TODO|TBD|N/?A)\b|\.{3,}|…", re.IGNORECASE)
 _NOT_REQUIRED = re.compile(r"^\W*not\s+required\b", re.IGNORECASE)
 _DECORATION = re.compile(r"[\s#*_>|`~=.\-]")
@@ -66,7 +68,7 @@ def sections(body: str) -> list[str]:
 
 def _problem_with(section: str) -> str | None:
     """Why this section is not a real review record, or None if it is."""
-    text = _PLACEHOLDER.sub(" ", section).strip()
+    text = _PLACEHOLDER.sub(" ", _FOOTER.sub(" ", section)).strip()
     if _NOT_REQUIRED.match(text):
         return '"not required" is not acceptable on a major PR'
     if len(_DECORATION.sub("", text)) < MIN_CHARS:

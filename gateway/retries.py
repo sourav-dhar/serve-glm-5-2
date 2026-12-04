@@ -31,7 +31,7 @@ class RetryPolicy:
 
     def backoff(self, attempt: int) -> float:
         """Delay before retry ``attempt`` (0-based), exponential with jitter."""
-        delay = min(self.max_delay, self.base_delay * (2**attempt))
+        delay = min(self.max_delay, self.base_delay * (2 ** attempt))
         return delay + random.uniform(0, self.jitter)
 
 

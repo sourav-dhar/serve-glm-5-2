@@ -17,8 +17,10 @@ Build the app with :func:`create_app`. The module also exposes ``app`` for
 
 from __future__ import annotations
 
+import json
 import time
 from contextlib import asynccontextmanager
+from typing import Optional
 
 import httpx
 from fastapi import FastAPI, Request
@@ -48,7 +50,7 @@ def _error_body(kind: str, message: str) -> dict:
     return {"error": {"type": kind, "message": message}}
 
 
-def create_app(config: Config | None = None) -> FastAPI:
+def create_app(config: Optional[Config] = None) -> FastAPI:
     cfg = config or load_config()
 
     @asynccontextmanager
@@ -86,9 +88,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         if not app.state.upstreams:
             problems.append("no upstream pool configured")
         if problems:
-            return JSONResponse(
-                status_code=503, content={"status": "not_ready", "reasons": problems}
-            )
+            return JSONResponse(status_code=503, content={"status": "not_ready", "reasons": problems})
         return JSONResponse(status_code=200, content={"status": "ready"})
 
     @app.get("/metrics")
@@ -130,9 +130,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             body = await request.json()
         except Exception:
             record_outcome(identity, "error")
-            return JSONResponse(
-                status_code=400, content=_error_body("invalid_request", "body is not valid JSON")
-            )
+            return JSONResponse(status_code=400, content=_error_body("invalid_request", "body is not valid JSON"))
         model = str(body.get("model") or "zai-org/GLM-5.2")
         wants_stream = bool(body.get("stream", False))
 
@@ -162,15 +160,11 @@ def create_app(config: Config | None = None) -> FastAPI:
             try:
                 result = await fallback.complete_chat(body, **kwargs)
                 record_outcome(identity, "ok")
-                E2E.labels(identity=identity, model=model).observe(
-                    time.perf_counter() - request_start
-                )
+                E2E.labels(identity=identity, model=model).observe(time.perf_counter() - request_start)
                 return JSONResponse(result)
             except UpstreamError as exc:
                 record_outcome(identity, "error")
-                return JSONResponse(
-                    status_code=502, content=_error_body("upstream_error", str(exc))
-                )
+                return JSONResponse(status_code=502, content=_error_body("upstream_error", str(exc)))
             finally:
                 await slot.__aexit__(None, None, None)
                 INFLIGHT.set(app.state.controller.stats.inflight)
@@ -208,11 +202,9 @@ def create_app(config: Config | None = None) -> FastAPI:
                 # pool; we end the stream. The client sees a short answer, which
                 # its own timeout or [DONE]-absence detects.
                 record_outcome(identity, "error")
-                yield b'data: {"error": {"type": "upstream_truncated", "message": "stream ended early"}}\n\n'
+                yield b"data: {\"error\": {\"type\": \"upstream_truncated\", \"message\": \"stream ended early\"}}\n\n"
             finally:
-                E2E.labels(identity=identity, model=model).observe(
-                    time.perf_counter() - request_start
-                )
+                E2E.labels(identity=identity, model=model).observe(time.perf_counter() - request_start)
                 await agen.aclose()  # close the upstream stream
                 await slot.__aexit__(None, None, None)
                 INFLIGHT.set(app.state.controller.stats.inflight)

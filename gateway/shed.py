@@ -83,7 +83,7 @@ class AdmissionController:
             shed_total=self._shed_total,
         )
 
-    def slot(self) -> _Slot:
+    def slot(self) -> "_Slot":
         return _Slot(self)
 
     async def _acquire(self) -> None:
@@ -132,7 +132,7 @@ class _Slot:
         self._controller = controller
         self._held = False
 
-    async def __aenter__(self) -> _Slot:
+    async def __aenter__(self) -> "_Slot":
         await self._controller._acquire()
         self._held = True
         return self

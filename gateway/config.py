@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from typing import Dict, List
 
 
-def _split_csv(raw: str) -> list[str]:
+def _split_csv(raw: str) -> List[str]:
     """Split a comma-separated env value, dropping blanks and surrounding space."""
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
-def _parse_api_keys(raw: str) -> dict[str, str]:
+def _parse_api_keys(raw: str) -> Dict[str, str]:
     """Parse GATEWAY_API_KEYS into a {key: identity} map.
 
     The env format is a comma-separated list of ``key:identity`` pairs, for
@@ -25,7 +26,7 @@ def _parse_api_keys(raw: str) -> dict[str, str]:
     the key itself as the identity, which is fine for a single-tenant setup but
     means every caller shares one rate-limit bucket.
     """
-    mapping: dict[str, str] = {}
+    mapping: Dict[str, str] = {}
     for pair in _split_csv(raw):
         if ":" in pair:
             key, identity = pair.split(":", 1)
@@ -42,7 +43,7 @@ class Config:
     """Immutable snapshot of the gateway's settings."""
 
     # Auth: which keys we accept, and the identity (rate-limit bucket) each maps to.
-    api_keys: dict[str, str] = field(default_factory=dict)
+    api_keys: Dict[str, str] = field(default_factory=dict)
 
     # Upstream vLLM pools, in priority order. The gateway tries them in turn on
     # failure. The last, optional entry may be a hosted API of last resort.
@@ -67,7 +68,7 @@ class Config:
     max_retries: int = 2
 
     @property
-    def pools(self) -> list[str]:
+    def pools(self) -> List[str]:
         """Self-hosted pools in priority order, blanks removed."""
         return [p for p in (self.primary_pool, self.secondary_pool) if p]
 

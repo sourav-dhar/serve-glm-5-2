@@ -12,13 +12,14 @@ by the readiness probe in production via ``require_auth_configured``.
 from __future__ import annotations
 
 import hmac
+from typing import Dict, Optional
 
 
 class AuthError(Exception):
     """Raised when a request presents no key or a key we do not recognise."""
 
 
-def extract_bearer(authorization: str | None) -> str | None:
+def extract_bearer(authorization: Optional[str]) -> Optional[str]:
     """Pull the token out of an ``Authorization: Bearer <token>`` header.
 
     Returns ``None`` when the header is missing or malformed. OpenAI clients send
@@ -32,7 +33,7 @@ def extract_bearer(authorization: str | None) -> str | None:
     return parts[1].strip() or None
 
 
-def identify(token: str | None, api_keys: dict[str, str]) -> str:
+def identify(token: Optional[str], api_keys: Dict[str, str]) -> str:
     """Return the identity for a token, or raise :class:`AuthError`.
 
     The comparison is constant-time against each configured key so a caller cannot
@@ -47,7 +48,7 @@ def identify(token: str | None, api_keys: dict[str, str]) -> str:
     raise AuthError("unknown api key")
 
 
-def require_auth_configured(api_keys: dict[str, str]) -> bool:
+def require_auth_configured(api_keys: Dict[str, str]) -> bool:
     """True when at least one key is configured.
 
     The readiness probe uses this so a production pod does not report ready while

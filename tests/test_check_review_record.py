@@ -172,3 +172,15 @@ def test_main_reads_body_and_labels_from_the_environment(
 def test_body_cannot_be_passed_on_the_command_line() -> None:
     with pytest.raises(SystemExit):
         crr.main(["--body", "x"], environ={})
+
+
+def test_attribution_footer_does_not_pad_a_placeholder_section() -> None:
+    """Regression (found on PR #55): a trailing tool-attribution line counted as review text."""
+    footer = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+    problems = crr.check(body(f"Pending: not yet run.\n\n{footer}"), MAJOR)
+    assert problems
+
+
+def test_attribution_footer_is_ignored_when_the_record_is_real() -> None:
+    footer = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+    assert crr.check(body(f"{FILLED}\n\n{footer}"), MAJOR) == []

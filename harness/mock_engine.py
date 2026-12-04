@@ -28,7 +28,7 @@ app = FastAPI(title="mock-engine (wiring stub, not GLM-5.2)")
 
 # Latency knobs. These shape the stub's timing so the load test has something to
 # measure; they say nothing about a real model.
-PREFILL_DELAY_S = 0.05  # stand-in for time-to-first-token work
+PREFILL_DELAY_S = 0.05    # stand-in for time-to-first-token work
 PER_TOKEN_DELAY_S = 0.01  # stand-in for decode inter-token latency
 
 
@@ -81,11 +81,7 @@ async def chat_completions(request: Request):
                         "finish_reason": "length",
                     }
                 ],
-                "usage": {
-                    "prompt_tokens": 0,
-                    "completion_tokens": max_tokens,
-                    "total_tokens": max_tokens,
-                },
+                "usage": {"prompt_tokens": 0, "completion_tokens": max_tokens, "total_tokens": max_tokens},
             }
         )
 

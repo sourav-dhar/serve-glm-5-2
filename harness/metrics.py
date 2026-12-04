@@ -17,8 +17,8 @@ The goodput rule, stated once:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
+from typing import Dict, List, Optional, Sequence
 
 from .slo import Slo
 
@@ -27,13 +27,13 @@ from .slo import Slo
 class RequestRecord:
     """One request's measured outcome."""
 
-    ttft_s: float | None  # None if no token ever arrived
-    e2e_s: float | None  # None if the request failed before completing
+    ttft_s: Optional[float]          # None if no token ever arrived
+    e2e_s: Optional[float]           # None if the request failed before completing
     output_tokens: int
-    status: int  # HTTP status, or 0 for a transport failure
-    success: bool  # a valid completion returned
-    shed: bool = False  # refused with a clean 429 (rate limit / admission)
-    itl_samples: list[float] = field(default_factory=list)
+    status: int                      # HTTP status, or 0 for a transport failure
+    success: bool                    # a valid completion returned
+    shed: bool = False               # refused with a clean 429 (rate limit / admission)
+    itl_samples: List[float] = field(default_factory=list)
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -43,7 +43,7 @@ class RequestRecord:
         return d
 
 
-def percentile(values: Sequence[float], p: float) -> float | None:
+def percentile(values: Sequence[float], p: float) -> Optional[float]:
     """Linear-interpolated percentile of ``values`` (``p`` in [0, 100]).
 
     Returns ``None`` for an empty input. Implemented without numpy so the metric
@@ -68,7 +68,7 @@ def is_good(record: RequestRecord, slo: Slo) -> bool:
     return record.ttft_s <= slo.ttft_bound_s and record.e2e_s <= slo.e2e_bound_s
 
 
-def summarize(records: Sequence[RequestRecord], slo: Slo, duration_s: float) -> dict:
+def summarize(records: Sequence[RequestRecord], slo: Slo, duration_s: float) -> Dict:
     """Aggregate a level's records into the numbers a surface reports.
 
     ``duration_s`` is the wall-clock length of the level, used for the throughput
@@ -81,7 +81,7 @@ def summarize(records: Sequence[RequestRecord], slo: Slo, duration_s: float) -> 
 
     ttfts = [r.ttft_s for r in completed if r.ttft_s is not None]
     e2es = [r.e2e_s for r in completed if r.e2e_s is not None]
-    itls: list[float] = []
+    itls: List[float] = []
     for r in completed:
         itls.extend(r.itl_samples)
 
@@ -115,7 +115,7 @@ def summarize(records: Sequence[RequestRecord], slo: Slo, duration_s: float) -> 
     return summary
 
 
-def _slo_met(summary: dict, slo: Slo) -> bool:
+def _slo_met(summary: Dict, slo: Slo) -> bool:
     """Whether this level met every SLO target at once."""
     checks = [
         (summary["ttft_p95_ms"] is not None and summary["ttft_p95_ms"] <= slo.ttft_p95_ms),
@@ -126,7 +126,7 @@ def _slo_met(summary: dict, slo: Slo) -> bool:
     return all(checks)
 
 
-def find_ceiling(levels: list[dict], slo: Slo) -> dict:
+def find_ceiling(levels: List[Dict], slo: Slo) -> Dict:
     """The concurrency ceiling: the highest offered load that still met goodput.
 
     ``levels`` is the per-level summary list, each item carrying its
@@ -139,8 +139,8 @@ def find_ceiling(levels: list[dict], slo: Slo) -> dict:
     ordered = sorted(levels, key=lambda x: x["offered_concurrency"])
     target = slo.goodput_fraction
 
-    last_good: int | None = None
-    first_bad: int | None = None
+    last_good: Optional[int] = None
+    first_bad: Optional[int] = None
     for level in ordered:
         if level["goodput_fraction"] >= target:
             last_good = level["offered_concurrency"]
@@ -170,9 +170,9 @@ def find_ceiling(levels: list[dict], slo: Slo) -> dict:
     }
 
 
-def _ms(value: float | None) -> float | None:
+def _ms(value: Optional[float]) -> Optional[float]:
     return round(value * 1000.0, 1) if value is not None else None
 
 
-def _round(value: float | None) -> float | None:
+def _round(value: Optional[float]) -> Optional[float]:
     return round(value, 3) if value is not None else None

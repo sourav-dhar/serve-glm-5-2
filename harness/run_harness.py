@@ -39,41 +39,28 @@ from pathlib import Path
 # module (python -m harness.run_harness) by putting the repo root on the path.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from harness.load_client import RequestSpec, run_level  # noqa: E402
-from harness.metrics import find_ceiling, summarize  # noqa: E402
-from harness.slo import Slo, load_slo  # noqa: E402
+from harness.load_client import RequestSpec, run_level          # noqa: E402
+from harness.metrics import find_ceiling, summarize             # noqa: E402
+from harness.slo import Slo, load_slo                           # noqa: E402
 
 
 def parse_args(argv=None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(
-        description="Load-test a GLM-5.2 endpoint and report goodput vs load."
-    )
-    p.add_argument(
-        "--base-url", default=os.environ.get("TARGET_BASE_URL", "http://localhost:8080/v1")
-    )
+    p = argparse.ArgumentParser(description="Load-test a GLM-5.2 endpoint and report goodput vs load.")
+    p.add_argument("--base-url", default=os.environ.get("TARGET_BASE_URL", "http://localhost:8080/v1"))
     p.add_argument("--api-key", default=os.environ.get("TARGET_API_KEY", ""))
     p.add_argument("--model", default=os.environ.get("MODEL_ID", "zai-org/GLM-5.2"))
     p.add_argument("--profile", choices=["sweep", "spike"], default="sweep")
-    p.add_argument(
-        "--levels",
-        default="1,2,4,8,16,32,64,128",
-        help="comma-separated concurrency levels for the sweep",
-    )
-    p.add_argument(
-        "--base-concurrency",
-        type=int,
-        default=8,
-        help="baseline concurrency for the spike profile (spike drives 3x this)",
-    )
+    p.add_argument("--levels", default="1,2,4,8,16,32,64,128",
+                   help="comma-separated concurrency levels for the sweep")
+    p.add_argument("--base-concurrency", type=int, default=8,
+                   help="baseline concurrency for the spike profile (spike drives 3x this)")
     p.add_argument("--requests-per-level", type=int, default=200)
     p.add_argument("--slo", default="loadtest/slo.yaml")
     p.add_argument("--out", default="loadtest/report")
-    p.add_argument(
-        "--prompt-tokens", type=int, default=None, help="override the SLO's prompt token count"
-    )
-    p.add_argument(
-        "--output-tokens", type=int, default=None, help="override the SLO's output token count"
-    )
+    p.add_argument("--prompt-tokens", type=int, default=None,
+                   help="override the SLO's prompt token count")
+    p.add_argument("--output-tokens", type=int, default=None,
+                   help="override the SLO's output token count")
     return p.parse_args(argv)
 
 
@@ -92,10 +79,7 @@ async def _run_sweep(args, slo: Slo, out_dir: Path) -> dict:
     levels = [int(x) for x in args.levels.split(",") if x.strip()]
     results = []
     for concurrency in levels:
-        print(
-            f"level: {concurrency:>4} concurrent x {args.requests_per_level} requests ...",
-            flush=True,
-        )
+        print(f"level: {concurrency:>4} concurrent x {args.requests_per_level} requests ...", flush=True)
         records, duration = await run_level(
             spec, concurrency=concurrency, num_requests=args.requests_per_level
         )

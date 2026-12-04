@@ -21,13 +21,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import matplotlib  # noqa: E402
+import matplotlib                                               # noqa: E402
 
 matplotlib.use("Agg")  # headless: render to a file, never open a window
-import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.pyplot as plt                                # noqa: E402
 
-from harness.metrics import find_ceiling  # noqa: E402
-from harness.slo import load_slo  # noqa: E402
+from harness.metrics import find_ceiling                       # noqa: E402
+from harness.slo import load_slo                               # noqa: E402
 
 
 def render(summary_path: Path, out_path: Path, slo_path: Path) -> Path:
@@ -47,25 +47,13 @@ def render(summary_path: Path, out_path: Path, slo_path: Path) -> Path:
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.plot(x, throughput, marker="o", label="raw throughput (tokens/s)", color="#8a8a8a")
     ax.plot(x, goodput, marker="o", label="goodput (tokens/s within SLO)", color="#0f8f68")
-    ax.fill_between(
-        x,
-        goodput,
-        throughput,
-        color="#d94b4b",
-        alpha=0.12,
-        label="throughput the SLO does not count",
-    )
+    ax.fill_between(x, goodput, throughput, color="#d94b4b", alpha=0.12,
+                    label="throughput the SLO does not count")
 
     if ceiling_c is not None and ceiling.get("first_failing_concurrency") is not None:
         ax.axvline(ceiling_c, color="#d98a00", linestyle="--", linewidth=1.5)
-        ax.text(
-            ceiling_c,
-            ax.get_ylim()[1] * 0.95,
-            f"  ceiling ~ {ceiling_c} concurrent",
-            color="#d98a00",
-            va="top",
-            fontsize=9,
-        )
+        ax.text(ceiling_c, ax.get_ylim()[1] * 0.95, f"  ceiling ~ {ceiling_c} concurrent",
+                color="#d98a00", va="top", fontsize=9)
 
     ax.set_xscale("log", base=2)
     ax.set_xlabel("offered concurrency")
