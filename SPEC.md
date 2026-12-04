@@ -31,7 +31,8 @@ stand-in model, never presented as GLM-5.3).
 
 ## 1. Repo file tree
 
-Entries marked *(WP-NN)* are created by that work package; the rest exist today. One-line
+Entries marked *(new, WP-NN)* do not exist yet and are created by that work package; entries
+marked *(WP-NN)* exist today and are rewritten by it; the rest exist today as they are. One-line
 purpose sits next to each entry.
 
 ```
@@ -40,18 +41,18 @@ serve-glm-5-2/
 ├── FACTS.md                          Pinned, cited facts and the honesty rule; the only source of numbers
 ├── SPEC.md                           This blueprint
 ├── CLAUDE.md                         Project rules: session protocol, paid-run gates, definition of done
-├── LICENSE                           MIT, for the starter code (kept unchanged; the model's licence is in FACTS §1)
+├── LICENSE                           MIT, for the starter code (the upstream notice is unchanged and a modifications line was added; the model's licence is in FACTS §1)
 ├── .env.example                      Every secret named, none valued (HF_TOKEN, GATEWAY_API_KEYS, ...)
-├── requirements.txt                  Pinned Python deps (fastapi, httpx, prometheus-client, guidellm, ...)
+├── requirements.txt                  Version-bounded Python deps (fastapi, httpx, prometheus-client, ...); guidellm is an optional, commented-out install, pinned in the lock file in WP-14 (FACTS §4)
 ├── Makefile                          One-word targets: make serve / gateway / loadtest / spike / test / lint
 │
 ├── .github/                          CI workflows, PR and issue templates, the path labeler (major-PR rule)
 │
-├── modal_app/                        The primary path: Modal functions for staging, bounded paid runs, load client (WP-08)
-├── studies/                          One YAML per study: factor levels, matched control, seeds, run order (WP-06)
+├── modal_app/                        The primary path: Modal functions for staging, bounded paid runs, load client (new, WP-08)
+├── studies/                          One YAML per study: factor levels, matched control, seeds, run order (new, WP-06)
 │
 ├── engine/                           The vLLM inference tier
-│   ├── config.py                     Typed EngineConfig mapped to vLLM argv; shared with serve_vllm.sh (WP-08)
+│   ├── config.py                     Typed EngineConfig mapped to vLLM argv; shared with serve_vllm.sh (new, WP-08)
 │   ├── serve_vllm.sh                 Launch the engine with --tensor-parallel-size; reads model and dtype from env
 │   ├── engine_args.md                Every vLLM flag we set and why (TP size, gpu-memory-utilization, max-model-len)
 │   ├── quantization_notes.md         FP8 vs NVFP4 vs BF16: the FACTS §3 CALC fit table, which node needs which precision
@@ -68,7 +69,7 @@ serve-glm-5-2/
 │   └── config.py                     Timeouts, pool URLs, limits; all overridable by env
 │
 ├── harness/                          The load-test harness: measures an endpoint, never invents a value
-│   ├── protocol.py                   SSE state machine and outcome taxonomy (WP-04)
+│   ├── protocol.py                   SSE state machine and outcome taxonomy (new, WP-04)
 │   ├── metrics.py                    Percentiles, goodput and the concurrency ceiling (pure arithmetic)
 │   ├── slo.py                        Loads loadtest/slo.yaml
 │   ├── load_client.py                Async streaming client with per-request timing
@@ -92,10 +93,10 @@ serve-glm-5-2/
 │
 ├── loadtest/                         Driving it past capacity
 │   ├── guidellm_sweep.sh             GuideLLM sweep: goodput vs offered load, finds the ceiling
-│   ├── guidellm_spike.sh             The 3× arrival-rate burst plus recovery: shows queue/shed, not cascade
+│   ├── guidellm_spike.sh             A constant 3× request rate for SPIKE_SECONDS, no baseline or recovery phase, not Poisson; the Poisson arrival-rate burst with recovery is built in WP-06
 │   ├── slo.yaml                      The SLO in one file: p95 TTFT, p99 latency, success rate, goodput target
 │   ├── scenarios.md                  Traffic shapes (chat 512/256, long-context, bursty) and why each
-│   └── report/                       Where the harness writes its JSON; generated, git-ignored
+│   └── report/                       Where the harness writes its JSON; created by a run, git-ignored
 │
 ├── observability/
 │   ├── dashboards/goodput.json       Grafana panel: goodput vs throughput, SLO attainment, ceiling marker
@@ -112,7 +113,7 @@ serve-glm-5-2/
 │
 ├── tools/                            CI tools: name guard, mypy and coverage ratchets, review-record check, PR-text scan
 │
-├── book/                             Companion book source, 28 chapters per the map in section 4 (WP-31)
+├── book/                             Companion book source, 28 chapters per the map in section 4 (new, WP-31)
 ├── website/
 │   └── index.html                    Single-file static site (the deep site), numbers rendered from manifests (WP-29)
 │
@@ -124,16 +125,17 @@ serve-glm-5-2/
 │   ├── ci.md                         What each CI job checks and how to reproduce it locally
 │   ├── architecture.md               Request path: client, gateway, engine pool, autoscaler loop (rewritten in WP-28)
 │   ├── runbook.md                    On-call: ceiling hit, pool dies, KV pressure spikes (rewritten in WP-28)
-│   ├── cookbook/                     One copy-paste recipe per user-visible capability; CI executes the commands
+│   ├── cookbook/                     One copy-paste recipe per user-visible capability; CI executes the commands (new, WP-04 onward; indexed in WP-26)
 │   ├── wp/                           One brief per work package: goal, inputs, files, acceptance, review, cost
 │   ├── prereg/                       TEMPLATE.md and one frozen preregistration per study; its SHA-256 goes in the manifest
-│   ├── budget/                       ledger.csv: every dollar spent, per Modal account and month (WP-07)
+│   ├── budget/                       ledger.csv: every dollar spent, per Modal account and month (new, WP-07)
+│   ├── parked.md                     GLM-scale work not run, each with a ready command and a cost estimate (new, WP-32)
 │   ├── sessions/                     Dated handoff notes, one per work-package session
 │   └── media/                        Curated figures and SVGs shared by README, website, deck and book
 │       └── generated/                Charts rendered from run manifests; PNGs are git-ignored and rebuilt by command
 │
 └── tests/
-    ├── fixtures/                     Test data: SSE transcripts (real-engine ones in sse/real/, stamped with the image digest)
+    ├── fixtures/                     Test data: SSE transcripts, real-engine ones in sse/real/ stamped with the image digest (new, WP-04 synthetic, WP-09 real)
     ├── test_gateway.py               Auth rejects bad keys; 429 shape; SSE frames well-formed; fallback path taken
     ├── test_shed.py                  Over threshold, admission control sheds with 429 rather than queueing forever
     ├── test_slo_parser.py            slo.yaml parses; goodput/ceiling math matches a fixed fixture
@@ -187,7 +189,10 @@ number carries its label, and every MEASURE carries a run ID.
    figures are rendered from manifests, never drawn by hand.
 7. **The 3× spike.** Plainly stated required behaviour, with the criteria predeclared as in
    FACTS §5.2: a 3× arrival-rate burst plus recovery, judged on admitted p99, 429 fraction, time
-   to recover, and no 5xx. The command that drives it (`loadtest/guidellm_spike.sh`).
+   to recover, and no 5xx. Today `loadtest/guidellm_spike.sh` holds a constant 3× request rate
+   for `SPIKE_SECONDS` with no baseline or recovery phase and is not Poisson, so it shows shedding
+   but not recovery; the Poisson burst with recovery is built in WP-06, and the page names
+   whichever command produced the numbers it shows.
 8. **Honest scope.** What this does not do: it does not print GLM-5.3 serving numbers that were
    not measured; proxy results transfer only at short contexts; KV budget and the ceiling are
    hardware-specific; MoE means all parameters are resident even though only a fraction is active
@@ -195,7 +200,7 @@ number carries its label, and every MEASURE carries a run ID.
 9. **Reproduce.** Dark code block with the exact sequence: preflight, run, render, with an
    explicit Modal profile per command, plus the laptop-only mock stack. Env-only secrets.
    `make` targets.
-10. **Citations.** The FACTS §7 source list, verbatim, as links.
+10. **Citations.** The FACTS §8 source list, verbatim, as links.
 
 ---
 
@@ -252,8 +257,8 @@ in `FACTS.md` or a run manifest.
 | Chapter | Title | WP | Evidence |
 |---|---|---|---|
 | 1 | Throughput is the wrong headline | 04, 11, 14 | manifest: capacity curve showing goodput separating from throughput |
-| 2 | What a 753B open-weight model actually is | 03, 24 | REF: model card and licence in FACTS §1; anchor identity in the anchor manifest |
-| 3 | The memory wall: why weights, not tokens, decide your GPU count | 03, 24 | CALC: FACTS §3 fit table, cross-checked against the engine log in the anchor manifest |
+| 2 | What a 753B open-weight model actually is | 03, 24, 25 | REF: model card and licence in FACTS §1; anchor identity in the anchor manifest |
+| 3 | The memory wall: why weights, not tokens, decide your GPU count | 03, 24, 25 | CALC: FACTS §3 fit table, cross-checked against the engine log in the anchor manifest |
 | 4 | Tensor parallelism, in plain terms | 08, 23d | manifest: TP versus EP on 2×H200 with the proxy |
 | 5 | Inside vLLM: paged attention and continuous batching | 08, 09, 23a | fixture: real `/metrics` snapshot and SSE transcripts; manifest for vLLM versus SGLang |
 | 6 | Speculative decoding and the MTP layer | 15, 25 | manifest: acceptance per draft position, proxy and anchor |
@@ -261,33 +266,45 @@ in `FACTS.md` or a run manifest.
 | 8 | Retries, timeouts, and idempotency without making things worse | 12, 13 | fixture: fault-injection runs against mock engine v2 |
 | 9 | Cross-engine fallback that does not amplify an outage | 12, 13 | fixture: fallback and retry behaviour under injected faults |
 | 10 | Admission control: how a service sheds instead of drowning | 13, 16 | manifest: fixed versus SLO-aware admission under bursts |
-| 11 | Autoscaling on queue depth and KV pressure, not CPU | 13, 27 | fixture: queue-depth scale-up trace on kind with mock engine v2 |
+| 11 | Autoscaling on queue depth and KV pressure, not CPU | 12, 13, 27 | fixture: queue-depth scale-up trace on kind with mock engine v2 |
 | 12 | KEDA, the HPA, and the 0→1 problem | 27 | fixture: kind scale-up trace; manifests validated by kubeconform |
 | 13 | Serving on Kubernetes with KServe and vLLM | 27, 28 | REF: KServe and KEDA documentation; schema-validated reference design |
 | 14 | Ray Serve and llm-d: the other shape of the same idea | 13, 27 | REF: Ray Serve and llm-d documentation; schema-validated reference design |
-| 15 | TTFT, ITL, and the latencies a user actually feels | 04, 09 | fixture: real SSE transcripts from the Python and Rust frontends |
+| 15 | TTFT, ITL, and the latencies a user actually feels | 04, 09, 17 | fixture: real SSE transcripts from the Python and Rust frontends; manifest for the reasoning-effort token accounting |
 | 16 | Goodput: counting only the requests that met the deadline | 04, 11 | fixture: full-SLO accounting cases, including the failed-p99 regression |
 | 17 | Writing an SLO you can be held to | 03, 04, 05 | CALC: the SLO file and its predeclared percentile population |
 | 18 | Load testing with GuideLLM: sweep and spike | 05, 06, 14 | manifest: capacity curve and the independent GuideLLM reproduction |
 | 19 | Finding the concurrency ceiling | 04, 14 | manifest: contiguous full-SLO ceiling and the separate best-cost point |
 | 20 | The 3× spike: queue and shed, do not cascade | 06, 14, 16 | manifest: burst-plus-recovery runs against the predeclared criteria |
 | 21 | Reading the goodput-versus-throughput curve | 11, 14 | manifest: curves with confidence intervals rendered by the figure pipeline |
-| 22 | Cost per goodput versus a hosted endpoint | 07, 14 | CALC: price file, run billing and goodput; hosted prices are REF |
+| 22 | Cost per goodput versus a hosted endpoint | 07, 14 | manifest: run billing and goodput from a run manifest, set against the hosted price (REF, FACTS §1.2), which FACTS §6 allows only with a run ID |
 | 23 | The runbook: on-call for an inference service | 23b, 28 | manifest: soak-test drift and retained failure runs |
-| 24 | The MTP crossover: where speculative decoding stops paying | 15, 22, 25 | manifest: RQ-1 runs on the proxy and the anchor, with the quality check |
-| 25 | Ablations: prompt length, prefix reuse, KV and weight precision | 10, 17, 18, 19, 20, 21, 22, 23c | manifest: paired studies, each with its control and quality check, losses included |
+| 24 | The MTP crossover: where speculative decoding stops paying | 10, 15, 22, 25 | manifest: RQ-1 runs on the proxy and the anchor, with the quality check |
+| 25 | Ablations: prefill, prompt length, prefix reuse, KV and weight precision | 10, 18, 19, 20, 21, 22, 23c | manifest: paired studies, each with its control and quality check, losses included |
 | 26 | Cost accounting on Modal | 07, 09, 14, 25 | CALC: ledger, per-second rates and the max-bill rule, tied to run manifests |
-| 27 | Proxy transfer: what a small model tells you about GLM-5.3 | 23, 23e, 24, 25 | MODEL: simulator calibrated on the proxy, with its validation error against the anchor manifest |
+| 27 | Proxy transfer: what a small model tells you about GLM-5.3 | 14, 15, 23, 23e, 25 | MODEL: simulator calibrated on the proxy, with its validation error against the anchor manifest |
 | 28 | What we measured, what we cited, and what we modelled | 03, 32 | manifest: the findings table linking each serving choice to its experiment and operating range |
 
 Rationale for the non-obvious rows:
 
 - Chapters 8 and 9 rest on mock engine v2 fault injection (WP-12) as well as gateway hardening
   (WP-13), because real failures are not injected on paid runs.
+- Chapters 2 and 3 list WP-25 because the anchor manifest and the engine log (per-rank HBM, KV
+  blocks) are produced by the anchor session; WP-24 stages and verifies the checkpoint beforehand.
+- Chapter 11 lists WP-12 and WP-27: the scale-up trace is run on kind (WP-27) against mock engine
+  v2 (WP-12), and WP-13 supplies the metrics the scaler reads.
+- Chapter 15 lists WP-17 for the reasoning-effort token accounting (reasoning against visible
+  tokens), which is a manifest from the GLM-specific study, not a fixture.
+- Chapter 22 is a manifest chapter, not CALC: FACTS §6 allows the hosted-price comparison only
+  against a self-hosted cost that has a run ID.
+- Chapter 24 lists WP-10 because the quality suite supplies the check each MTP run reports.
+- Chapter 27 lists WP-14 and WP-15 because the simulator is calibrated on their counters.
 - Chapter 17 lists WP-05 because the workload builder fixes the request shape the SLO is stated
   for; chapter 5 lists WP-09 because the L4 rehearsal produces the real transcripts and metrics.
-- Chapter 25 lists WP-10 because the quality suite is the check every ablation reports, and WP-23c
-  because the own-quantization and AWQ arm is a weight-precision ablation.
+- Chapter 25 lists WP-10 because the quality suite is the check every ablation reports, WP-18
+  for prefill interference, WP-22 for the prompt-length cells and WP-23c because the
+  own-quantization and AWQ arm is a weight-precision ablation. WP-17 (reasoning budget and
+  tool-call parser) is a GLM-specific study, not an ablation, so it sits in chapter 15.
 - Chapter 27 pairs the simulator (WP-23, MODEL) with the anchor (WP-25) because the transfer test
   is the simulator checked against the anchor; WP-23e supplies the cross-family contrast.
 - Chapter 28 is the original closing chapter, kept last so the study chapters come before the

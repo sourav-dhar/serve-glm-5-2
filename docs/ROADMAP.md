@@ -6,7 +6,7 @@ This is the single source of truth for the plan and progress. One work package (
 
 **Tiers** (`tier:*` labels) are defined once, in [the research plan](research-plan.md#tiers).
 
-**Next up:** WP-03. Then work through the phases in order. $0 WPs can run in parallel with paid ones.
+**Next up:** WP-04. Then work through the phases in order. $0 WPs can run in parallel with paid ones.
 
 ## Status
 
@@ -14,7 +14,7 @@ This is the single source of truth for the plan and progress. One work package (
 |---|---|---|---|---|---|---|
 | WP-01 | Provenance, scrub, governance files | A | $0 | done | #8 / PR #54 | `docs/sessions/2026-12-04-WP-01.md` |
 | WP-02 | CI and mechanical gates | A | $0 | done | #9 / PR #55 | `docs/sessions/2026-12-04-WP-02.md` |
-| WP-03 | Study design v2, FACTS and SPEC reconciliation | A | $0 | todo | #10 | |
+| WP-03 | Study design v2, FACTS and SPEC reconciliation | A | $0 | done | #10 / PR #59 | `docs/sessions/2026-12-04-WP-03.md` |
 | WP-04 | Streaming correctness and full-SLO accounting | A | $0 | todo | #11 | |
 | WP-05 | Workload builder | A | $0 | todo | #12 | |
 | WP-06 | Load generator, runner, manifests, stop conditions | A | $0 | todo | #13 | |
@@ -102,7 +102,7 @@ See `docs/budget/ledger.csv` (created in WP-07). Total to date: $0.
 - **GLM-5.3** (`zai-org/GLM-5.3`, natively FP8, 753B, `glm_moe_dsa`, ≈ 704 GiB of weights).
   - The licence is MIT-like with a security-review clause for very large model-as-a-service operators. It does not restrict publishing benchmarks.
   - Thinking is **always on**: only `reasoning_effort` low, high or max.
-  - The vLLM recipe needs `--tokenizer-mode glm5_next`, `VLLM_USE_RUST_FRONTEND=1` and a build containing PR #62424. Use ≥ v0.29 (FlashMLA OOM fix).
+  - The vLLM recipe needs `--tokenizer-mode glm5_next`, `VLLM_USE_RUST_FRONTEND=1` and a build containing PR #62424. Use v0.34.0 or later (the first release containing PR #62424).
   - NVFP4: the NVIDIA checkpoint is reported to be SGLang-only (unverified, FACTS §7 lists it as not yet pinned); vLLM uses `Inferact/GLM-5.3-NVFP4`.
 - **Proxies.**
   - `zai-org/GLM-4.7-Flash`: BF16 only (58 GiB), MIT, MTP. It has the **identical `tokenizer.json` and the same `glm47` tool-call parser as GLM-5.3** (its reasoning parser is `glm45`; see FACTS §1) and fits on 1×H200. It is the **primary proxy**.
@@ -332,7 +332,7 @@ Every study runs on paired seeds in randomized order, with replicates as fresh e
 | WP-14 | **Proxy bring-up and capacity curve.** Sweep 1, 2, 4, 8 … to failure; Poisson ×3 around the knee at 1,000 requests; 3× burst plus recovery; **independent GuideLLM reproduction of a near-knee point**; a short secondary Qwen3.6 curve (the cross-model contrast). | ≈ $5.5 |
 | WP-15 | **MTP × offered rate (RQ-1).** Screen k ∈ {0,1,3,5}, 1 replicate, 3 Poisson rates × 300 requests, plus decode-heavy. Confirm {0, best k} × 3 replicates × 2 rates around the crossover with adaptive n. Measure acceptance per draft position and run the quality check. | ≈ $8.5 |
 | WP-16 | **Admission under bursts.** Direct vs gateway (gateway on a Modal CPU container), admission limit isolated, fixed vs SLO-aware admission. Engine `max_num_seqs` and `max_num_batched_tokens` fixed; rate limiter off. | ≈ $2 |
-| WP-17 | **GLM-specific issues.** `reasoning_effort` vs the 256-token budget (empty-visible-answer rate, token accounting). `glm47` tool-call parser reliability vs concurrency and MTP (vllm#49248, #49981). | ≈ $2 |
+| WP-17 | **GLM-specific issues.** The proxy has no `reasoning_effort`, so the proxy arm varies `enable_thinking` on or off against the 256-token budget (empty-visible-answer rate, token accounting) and `reasoning_effort` is measured on GLM-5.3 in WP-24 and WP-25 (#64, decision pending). `glm47` tool-call parser reliability vs concurrency and MTP (vllm#49248, #49981), plus the `glm45` vs `glm47` reasoning-parser check. | ≈ $2 |
 | WP-18 | **Prefill interference.** Chunked-prefill budget at fixed scheduler limits; short chats interleaved with 4k prompts on the same trace. | ≈ $2.5 |
 | WP-19 | **Prefix reuse.** Off/on × 0/50/90% shared prefix; warm state controlled via `/reset_prefix_cache`; hit-rate counters. | ≈ $2.5 |
 | WP-20 | **KV precision.** FP8 vs BF16 KV; backend recorded; retrieval accuracy by context length; capacity; peak HBM; max passing load. An unsupported pairing becomes a compatibility result. | ≈ $2.5 |

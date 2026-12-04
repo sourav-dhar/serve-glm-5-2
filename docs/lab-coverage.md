@@ -28,10 +28,10 @@ At the end of every WP session, in the same PR: set the status of each row the W
 
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
-| L-01 | Find the offered load at which MTP stops improving cost per million SLO-compliant output tokens. | 15, 22, 23, 25 | Proxy: measured; GLM: anchor + MODEL, labelled | todo |
-| L-02 | Measure whether prompt length, prefix reuse or expert/weight precision moves that crossover. | 22, 23, 25 | Proxy: measured; GLM: anchor + MODEL, labelled | todo |
-| L-03 | Treat a reproducible negative result as a valid outcome and report it. | 15, 22, 32 | Proxy: measured; GLM: anchor + MODEL, labelled | todo |
-| L-04 | Compare on cost per million output tokens from requests that finish correctly and meet their latency targets, not on raw throughput. | 03, 04, 07 | Done | todo |
+| L-01 | Find the offered load at which MTP stops improving cost per million SLO-compliant output tokens. | 15, 22, 23, 25 | Proxy: measured; GLM: anchor + MODEL, labelled | in-progress |
+| L-02 | Measure whether prompt length, prefix reuse or expert/weight precision moves that crossover. | 22, 23, 25 | Proxy: measured; GLM: anchor + MODEL, labelled. The model carrying the weight-precision cell is open (Gap 13) | in-progress |
+| L-03 | Treat a reproducible negative result as a valid outcome and report it. | 15, 22, 32 | Proxy: measured; GLM: anchor + MODEL, labelled | in-progress |
+| L-04 | Compare on cost per million output tokens from requests that finish correctly and meet their latency targets, not on raw throughput. | 03, 04, 07 | Done | in-progress |
 
 ### Architecture and first deployment
 
@@ -61,8 +61,8 @@ At the end of every WP session, in the same PR: set the status of each row the W
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
 | L-18 | Run the load generator from an independent CPU client in a recorded location. | 06, 08 | Done | todo |
-| L-19 | Send streaming requests directly to an authenticated engine endpoint. | 08, 14 | Decision pending (Gap 2) | todo |
-| L-20 | Limit the replica count to one and configure idle scale-down. | 08 | Decision pending (Gap 1) | todo |
+| L-19 | Send streaming requests directly to an authenticated engine endpoint. | 08, 14 | Decision pending (Gap 2, #51) | todo |
+| L-20 | Limit the replica count to one and configure idle scale-down. | 08 | Decision pending (Gap 1, #50) | todo |
 | L-21 | Log per-rank free HBM after model load. | 08, 25 | Done | todo |
 | L-22 | Log allocated KV cache blocks. | 08, 09, 25 | Done | todo |
 | L-23 | Log actual GPU SKU and count, startup time and model identity. | 08, 25 | Done | todo |
@@ -101,18 +101,18 @@ At the end of every WP session, in the same PR: set the status of each row the W
 | L-41 | Preserve role frames, terminal signals, usage and upstream error events in protocol fixtures. | 04, 09 | Done | todo |
 | L-42 | Label time between SSE chunks as inter-chunk latency, not inter-token latency. | 04 | Done | todo |
 | L-43 | Use token-level engine instrumentation for true inter-token latency, or label the approximation. | 04, 14 | Done | todo |
-| L-44 | Take token counts from final engine usage and reconcile against client records, including reasoning tokens. | 04 | Done | todo |
+| L-44 | Take token counts from final engine usage and reconcile against client records, including reasoning tokens. | 04 | Done; which tokens count, reasoning or visible, is a decision (Gap 14) | todo |
 
 ### Measurement contract: SLO and accounting
 
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
-| L-45 | Pass target: p95 TTFT at or below 2 s (provisional, short workload). | 03, 04 | Done | todo |
-| L-46 | Pass target: p99 end-to-end latency at or below 20 s (provisional, short workload). | 03, 04 | Done | todo |
-| L-47 | Pass target: valid completions / offered requests at or above 99%. | 03, 04 | Done | todo |
-| L-48 | Pass target: good requests / offered requests at or above 95%. | 03, 04 | Done | todo |
+| L-45 | Pass target: p95 TTFT at or below 2 s (provisional, short workload). | 03, 04 | Done | in-progress |
+| L-46 | Pass target: p99 end-to-end latency at or below 20 s (provisional, short workload). | 03, 04 | Done | in-progress |
+| L-47 | Pass target: valid completions / offered requests at or above 99%. | 03, 04 | Done | in-progress |
+| L-48 | Pass target: good requests / offered requests at or above 95%. | 03, 04 | Done | in-progress |
 | L-49 | A good request completes correctly within both latency bounds. | 04 | Done | todo |
-| L-50 | Count 429s in the offered denominator. | 03, 04 | Done | todo |
+| L-50 | Count 429s in the offered denominator. | 03, 04 | Done | in-progress |
 | L-51 | Report shed, errored, timed-out and truncated requests separately, plus success among admitted requests. | 04 | Done | todo |
 | L-52 | Use unrounded values for pass/fail decisions. | 04 | Done | todo |
 | L-53 | The first failing full-SLO load bounds the contiguous sustainable range. | 04 | Done | todo |
@@ -125,7 +125,7 @@ At the end of every WP session, in the same PR: set the status of each row the W
 | L-55 | Cost per million = attributed dollars x 1,000,000 / useful tokens. | 04, 07 | Done | todo |
 | L-56 | Report warm steady-state cost and total billed experiment cost including startup and idle time. | 07, 11 | Done | todo |
 | L-57 | Zero useful tokens yields no finite cost. | 04 | Done | todo |
-| L-58 | Persist the input/output token mix for any hosted-price comparison. | 03, 07 | Done | todo |
+| L-58 | Persist the input/output token mix for any hosted-price comparison. | 03, 07 | Done | in-progress |
 
 ### Measurement contract: load shapes
 
@@ -140,10 +140,10 @@ At the end of every WP session, in the same PR: set the status of each row the W
 
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
-| L-63 | Predeclare prompts, quality thresholds, warm-up, measurement interval, seeds and stopping rule. | 03, 06 | Done | todo |
+| L-63 | Predeclare prompts, quality thresholds, warm-up, measurement interval, seeds and stopping rule. | 03, 06 | Done; the frozen run plan for non-study paid runs is a decision (Gap 15) | in-progress |
 | L-64 | Randomize treatment order within each replicate, and pair seeds and prompts across arms. | 06 | Done | todo |
-| L-65 | Start with three independent paired repetitions and report per-run values and uncertainty. | 06, 11, 15 | Done | todo |
-| L-66 | Near the boundary, extend runs until the p99 has at least 1,000 completed observations per configuration. | 11 | Done | todo |
+| L-65 | Start with three independent paired repetitions and report per-run values and uncertainty. | 06, 11, 15 | Done on confirmed cells; screens are a deviation (Gap 11) | todo |
+| L-66 | Near the boundary, extend runs until the p99 has at least 1,000 completed observations per configuration. | 11 | Done on confirmed cells; screens are a deviation (Gap 11) | todo |
 | L-67 | Report tail uncertainty using contiguous time blocks. | 11 | Done | todo |
 | L-68 | Mark results inconclusive if the time or cost cap intervenes. | 06, 11 | Done | todo |
 | L-69 | Report uncertainty around the load where a change begins to help or hurt. | 11 | Done | todo |
@@ -163,7 +163,7 @@ At the end of every WP session, in the same PR: set the status of each row the W
 
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
-| L-76 | Ablation order: MTP, prefill interference, prefix reuse, KV precision, weight precision, admission under bursts (dependency order). | 14, 15, 16, 18, 19, 20, 21 | Proxy: done; GLM-scale: parked; order decision pending (Gap 3) | todo |
+| L-76 | Ablation order: MTP, prefill interference, prefix reuse, KV precision, weight precision, admission under bursts (dependency order). | 14, 15, 16, 18, 19, 20, 21 | Proxy: done; GLM-scale: parked; order decision pending (Gap 3, #52) | todo |
 | L-77 | MTP: compare off vs 1, 3 and 5 draft tokens with identical weights, cache dtype, workload, TP and node. | 15, 25 | Proxy: BF16-weight analogue (PROXY), MTP off vs 1, 3 and 5; native-FP8 comparison at the anchor only (WP-25, MTP off vs 5); full GLM-scale set parked. See Gap 9 | todo |
 | L-78 | MTP: sweep short interactive and decode-heavy traffic. | 15 | Proxy: done; GLM-scale: parked | todo |
 | L-79 | MTP: plot useful tokens per dollar against offered rate. | 11, 15 | Proxy: done; GLM-scale: parked | todo |
@@ -177,7 +177,7 @@ At the end of every WP session, in the same PR: set the status of each row the W
 | L-87 | KV precision measures: cache capacity, max passing load, retrieval accuracy by context length and peak HBM; an unsupported pairing is a compatibility result. | 20 | Proxy: done; GLM-scale: parked | todo |
 | L-88 | Weight precision: rerun FP8 as control on the same B200 node and compare expert-only NVFP4 at equal TP, KV dtype and context, recording quantized modules and the parent checkpoint. | 21 | Proxy: Qwen FP8 vs mixed-precision NVFP4 with a BF16 parent (PROXY), not expert-only NVFP4 against a native-FP8 parent; GLM-scale parked. See Gap 9 | todo |
 | L-89 | Weight precision quality: held-out exact-answer tasks, long-context retrieval and reasoning-output validity on identical prompts. | 10, 21 | Proxy-done (Qwen); GLM-scale parked | todo |
-| L-90 | Weight precision decision rule: set the acceptable paired quality loss before the run and publish speed/memory and quality deltas together. | 03, 10, 21 | Proxy-done (Qwen); GLM-scale parked | todo |
+| L-90 | Weight precision decision rule: set the acceptable paired quality loss before the run and publish speed/memory and quality deltas together. | 03, 10, 21 | Proxy-done (Qwen); GLM-scale parked | in-progress |
 | L-91 | Admission under bursts: direct engine vs gateway, then change the admission limit in isolation, one replica throughout. | 16 | Proxy: done; GLM-scale: parked | todo |
 | L-92 | Admission decision rule: select by goodput over all offered requests, admitted p99, 429 fraction and time to recover. | 16 | Proxy: done; GLM-scale: parked | todo |
 
@@ -185,7 +185,7 @@ At the end of every WP session, in the same PR: set the status of each row the W
 
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
-| L-93 | BF16 is a candidate for a short quality-reference run when memory and budget allow; a different topology is recorded as a separate comparison. | 03, 20, 21 | Done on proxy; GLM BF16 parked | todo |
+| L-93 | BF16 is a candidate for a short quality-reference run when memory and budget allow; a different topology is recorded as a separate comparison. | 03, 20, 21 | Done on proxy; GLM BF16 parked | in-progress |
 | L-94 | AWQ/GPTQ need an architecture-compatible artifact or reproducible calibration recipe and a verified fused MoE kernel; passing a quantization flag alone is not a comparison. | 23c | Done on proxy | todo |
 | L-95 | A custom quantizer needs its own calibration data, excluded modules and conversion code; the NVFP4 study evaluates a published quantization only. | 23c | Done on proxy | todo |
 
@@ -204,7 +204,7 @@ At the end of every WP session, in the same PR: set the status of each row the W
 
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
-| L-102 | Issue 'Establish study design': plan reviewed, first workload and budget gates agreed, every comparison has a matched control. | 03 | Done | todo |
+| L-102 | Issue 'Establish study design': plan reviewed, first workload and budget gates agreed, every comparison has a matched control. | 03 | Done | done |
 | L-103 | Issue 'Define streaming correctness and full-SLO accounting': CI passes fixtures for role-only, reasoning-only, grouped deltas, terminal usage, truncated streams and 429s. | 04 | Done | todo |
 | L-104 | Same issue: a synthetic level with 96% goodput and a failed p99 must fail the full-SLO ceiling. | 04 | Done | todo |
 | L-105 | Issue 'Bring up the Modal FP8 baseline': reproducible manifest, cached checkpoint, one valid streamed decode, peak memory, shutdown, and billed warm/cold duration. | 08, 09, 25 | Done | todo |
@@ -241,15 +241,15 @@ Source: the findings in the 'Starting point' table of `docs/research-plan.md`, s
 | D-12 | find_ceiling() ignores p99 (harness/metrics.py:129-170), so a level with a failed p99 can pass. | 04 | todo |
 | D-13 | Timeouts are excluded from the percentile population (harness/metrics.py:82-83); they must count as censored at the timeout value. | 04 | todo |
 | D-14 | The ceiling and cost scripts select operating points by different rules; outputs do not name which one they report (analysis/cost_per_goodput.py:41-51). | 04 | todo |
-| D-15 | Hosted-price inputs are hard-coded (analysis/cost_per_goodput.py:37-38) and the input/output mix is not persisted. | 03, 07 | todo |
-| D-16 | 429 handling wording in loadtest/slo.yaml and the harness/metrics.py docstring does not match the 429-in-denominator rule. | 03, 04 | todo |
+| D-15 | Hosted-price inputs are hard-coded (analysis/cost_per_goodput.py:37-38) and the input/output mix is not persisted. | 03, 07 | in-progress |
+| D-16 | 429 handling wording in loadtest/slo.yaml and the harness/metrics.py docstring does not match the 429-in-denominator rule. | 03, 04 | in-progress |
 | D-17 | Ray Serve config references a glm_serve:build_app entry point that is absent from the snapshot (deploy/ray-serve/serve_config.yaml). | 13 | todo |
 | D-18 | Kubernetes, KEDA/HPA, KServe, Ray and Envoy manifests are not validated, so they remain reference designs only. | 02, 13, 27 | in-progress |
 | D-19 | Prometheus scrape configuration has no rule_files declaration, so alert rules are never loaded. | 13 | todo |
 | D-20 | No verified real scrape and alert evaluation (promtool tests, compose test) backs the dashboards and alerts. | 02, 13 | in-progress |
 | D-21 | Metric names are unverified against a real vLLM /metrics snapshot (gpu_cache_usage_perc vs kv_cache_usage_perc across dashboards, KEDA, alerts and docs). | 09 | todo |
-| D-22 | Mock-engine results are not labelled as protocol checks, so they could be read as performance evidence. | 03, 12 | todo |
-| D-23 | Docs, website and portfolio claims are not linked to a raw experiment and commit. | 03, 26, 29 | todo |
+| D-22 | Mock-engine results are not labelled as protocol checks, so they could be read as performance evidence. | 03, 12 | in-progress |
+| D-23 | Docs, website and portfolio claims are not linked to a raw experiment and commit. | 03, 26, 29 | in-progress |
 | D-24 | Every prompt is built from the same repeated filler sentence (harness/load_client.py:32-49), so prefix-cache results are confounded (every request shares one prefix) and there is no distinct-prompt control. | 05, 19 | todo |
 | D-25 | Prompt length is approximated at 0.75 words per token (harness/load_client.py:45), not verified with the model's tokenizer and chat template. | 05 | todo |
 | D-26 | Values are rounded before the pass/fail check (harness/metrics.py:100-101 feed _slo_met at lines 118-126), so 0.9499 can pass as 0.95. | 04 | todo |
@@ -266,7 +266,7 @@ The ROADMAP lists these as lab extras, but the private plan has no matching requ
 | X-02 | vLLM vs SGLang at the same SLO, with real MTP acceptance. | 23a | Done at small scale | todo |
 | X-03 | Soak test on 1xL4 with a small model (about 4 h): host RSS, p99 drift, leaks. | 23b | Done at small scale | todo |
 | X-04 | Extra open-model families (DeepSeek-V4-Flash, gpt-oss-120b, Qwen3.6 secondary): capacity curve plus MTP/spec-decode screen. | 23e | Done at small scale | todo |
-| X-05 | GLM-specific issues: reasoning-effort budget and glm47 tool-call parser reliability under concurrency and MTP. | 17 | Done on proxy | todo |
+| X-05 | GLM-specific issues: reasoning-effort budget and glm47 tool-call parser reliability under concurrency and MTP. | 17 | Done on proxy; split into reasoning_effort on GLM-5.3 and enable_thinking on the proxy (Gap 12) | todo |
 
 ## Gaps to resolve
 
@@ -283,13 +283,19 @@ No requirement was left without a WP. The items below need a decision or have a 
 9. **Native-FP8 requirements on a BF16 proxy.** L-06 (native-FP8 control), L-77 (MTP with the same native FP8 weights), L-86 (KV precision with FP8 weights fixed) and L-88 (expert-only NVFP4 against a native-FP8 parent) cannot be met by the primary proxy, because GLM-4.7-Flash exists only in BF16 (ROADMAP). The secondary proxy's NVFP4 checkpoint is mixed precision with a BF16 parent. These rows therefore end as a BF16-weight analogue (PROXY) plus, where the anchor session covers it, a native-FP8 check at the anchor (WP-25). L-77 gets only MTP off vs 5 at the anchor, and L-86 has no anchor coverage, so both stay parked at GLM scale. Do not mark these rows `done`; the best they reach is `proxy-done` with the stated gap.
 10. **Study Modal accounts.** Three Modal profiles are configured and the ROADMAP needs two of them confirmed as the study accounts before WP-07. Until then the account-to-tier mapping is open.
 
-Decision issues are tracked on GitHub: gap 1 idle scale-down `#50`, gap 2 endpoint authentication `#51`, gap 3 ablation order `#52`, and which two Modal profiles are the study accounts `#53`.
+11. **One-replicate screens in the MTP study.** The private plan asks for three independent paired repetitions from the start and at least 1,000 completed observations near the boundary. The ROADMAP's WP-15 screens k with one replicate per cell to save credit, then confirms {off, best k} with three replicates and adaptive n. Screen results select k and are not reported as findings. Until decision `#62` is made, L-65 and L-66 end as "Done on confirmed cells; screens are a deviation". The plan restores a hard floor of 1,000 completed observations per confirmed cell near the boundary (L-66).
+12. **`reasoning_effort` is not a factor on the proxy.** GLM-5.3's chat template has `reasoning_effort` (low, high or max); GLM-4.7-Flash's has `enable_thinking` and no `reasoning_effort`, so the parameter would be silently ignored on the proxy and a proxy `reasoning_effort` arm would be null by construction. WP-17 therefore splits into `reasoning_effort` on GLM-5.3 (hosted calls in WP-24, probes in WP-25) and `enable_thinking` on the proxy, named as that different factor, with each arm's rendered-prompt hash in the manifest. This reading applies to X-05 and to the reasoning-setting rows (L-34). Decision `#64`.
+13. **Model for the weight-precision cell of WP-22.** The crossover in WP-15 is measured on GLM-4.7-Flash, which exists only in BF16, while FP8 against NVFP4 exists for Qwen3.6 (WP-21) and for the project's own NVFP4 of GLM-4.7-Flash (WP-23c, a later month). Either the cell compares GLM-4.7-Flash BF16 with its own NVFP4, so WP-23c must run before WP-22 and the RQ-1 crossover is the comparator, or it uses Qwen3.6 FP8 against NVFP4 with its own MTP-off crossover as the baseline. The research plan writes the first with the second as fallback. It affects L-02 and L-88. Decision `#63`.
+14. **Which tokens count (reasoning or visible).** GLM-5.3 always thinks, so with a 256-token budget most generated tokens can be reasoning tokens, and the choice moves the headline in L-54 and L-55. The working default is that the primary cost metric counts all generated output tokens of good requests (visible plus reasoning, from engine usage) and a secondary metric counts visible tokens only, with both reported; a request with no visible answer is not good, except on fixed-length workloads. L-44 reconciles usage including reasoning tokens but does not itself fix which tokens count. Decision `#61`, to be confirmed before WP-04 implements it.
+15. **Gate 3 for runs that are not studies.** `CLAUDE.md` requires a frozen preregistration for every paid run, but the kill-path test, the rehearsal (WP-09) and anchor preparation (WP-24) are not studies. The research plan substitutes a frozen run plan (script, settings, stop conditions, cost cap, committed before the run) whose SHA-256 goes in the same manifest field as a preregistration hash. `CLAUDE.md` does not say so, so the wording may need amending. Decision `#60`.
+
+Decision issues are tracked on GitHub: gap 1 idle scale-down `#50`, gap 2 endpoint authentication `#51`, gap 3 ablation order `#52`, which two Modal profiles are the study accounts `#53`, gap 11 one-replicate screens `#62`, gap 12 reasoning controls on the proxy `#64`, gap 13 model for the weight-precision cell `#63`, gap 14 which tokens count `#61`, and gap 15 the gate 3 frozen run plan against `CLAUDE.md` `#60`.
 
 ## Counts
 
 | Part | Rows | todo | in-progress | done | proxy-done | parked | blocked |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| L (private plan) | 112 | 107 | 0 | 5 | 0 | 0 | 0 |
-| D (starter defects) | 28 | 26 | 2 | 0 | 0 | 0 | 0 |
+| L (private plan) | 112 | 93 | 13 | 6 | 0 | 0 | 0 |
+| D (starter defects) | 28 | 22 | 6 | 0 | 0 | 0 | 0 |
 | X (beyond plan) | 5 | 5 | 0 | 0 | 0 | 0 | 0 |
-| Total | 145 | 138 | 2 | 5 | 0 | 0 | 0 |
+| Total | 145 | 120 | 19 | 6 | 0 | 0 | 0 |

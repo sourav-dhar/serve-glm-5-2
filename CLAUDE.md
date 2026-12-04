@@ -124,7 +124,7 @@ MODAL_PROFILE=<profile> modal run ...
 
 - **Primary model.** `zai-org/GLM-5.3`: natively FP8, 753B MoE, ~704 GiB of weights, needs 8×H200.
   - Thinking is always on, so use `reasoning_effort` (low, high or max).
-  - The vLLM recipe needs `--tokenizer-mode glm5_next`, `VLLM_USE_RUST_FRONTEND=1`, and an image of v0.29 or later. Pin the image by digest.
+  - The vLLM recipe needs `--tokenizer-mode glm5_next`, `VLLM_USE_RUST_FRONTEND=1`, and an image of v0.34.0 or later (the first release containing PR #62424). Pin the image by digest.
 - **Primary proxy.** `zai-org/GLM-4.7-Flash`: BF16, about 58 GiB, 1×H200. It shares GLM-5.3's `tokenizer.json` and `glm47` tool-call parser; its reasoning parser is `glm45` (FACTS §1).
 - **Secondary proxy.** `Qwen/Qwen3.6-35B-A3B-FP8`, used for the NVFP4 study and a second capacity curve.
 - **Transfer domain.** Proxy results transfer to GLM-5.3 only for short contexts (2k tokens or fewer). Long-context findings stay proxy-only.

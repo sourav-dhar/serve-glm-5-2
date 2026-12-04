@@ -19,20 +19,48 @@ Conventions the document writers rely on (details at each test):
 from __future__ import annotations
 
 import ast
-import importlib
 import json
 import re
-from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
+from docs_contract_helpers import (
+    AST_FILES,
+    AST_FIXTURE,
+    LABELS,
+    RUN_ID,
+    Table,
+    ast_fixture_hashes,
+    banned_word_lines,
+    claim_type_errors,
+    collapse,
+    definition_errors,
+    docstring_stripped_hash,
+    empty_cell_errors,
+    glm_5_2_errors,
+    has_arithmetic,
+    headings,
+    label_count_errors,
+    label_errors,
+    label_rows,
+    lines_of,
+    numbered_section,
+    numeric_tables_in_fences,
+    plain,
+    remove_phrase,
+    section,
+    section_with,
+    slo_mismatches,
+    slug,
+    table_format_errors,
+    tables,
+    value_cell,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
-
-LABELS = ("REF", "MEASURE", "CALC", "MODEL", "PROXY")
 
 RULE_429 = (
     "A 429 response (shed or rate-limited) counts in the offered denominator as a failed "
@@ -42,9 +70,14 @@ OLD_429_PHRASES = ("is not counted as a failure", "not a failure")
 
 # Files whose wording is rewritten by a later WP. Listed by path so the allow-list cannot go stale.
 OWNED_BY_LATER_WP = {"README.md": "WP-26", "website/index.html": "WP-29"}
-BANNED_WORDS = re.compile(r"\b(capstone|students?|graded)\b", re.IGNORECASE)
 SWEEP_EXCLUDED_DOCS = {"lab-coverage.md", "ROADMAP.md", "ci.md"}
-SWEEP_PY_DIRS = ("harness", "gateway", "analysis", "engine")
+SWEEP_PY_DIRS = ("harness", "gateway", "analysis", "engine", "tools", "tests")
+# Work-package briefs that name the banned words because they describe the sweep itself. Every
+# other brief must be clean. test_sweep_allow_list_is_not_stale drops an entry once it is clean.
+SWEEP_ALLOWED_BRIEFS = {
+    "docs/wp/WP-01.md": "says the old framing is left for WP-03 and WP-29 to remove",
+    "docs/wp/WP-03.md": "specifies this sweep (steps 3 and 9) and the words it searches for",
+}
 
 PREREG_HEADINGS = (
     "Hypothesis",
@@ -97,7 +130,7 @@ BOOK_STUDY_TITLES = ("MTP crossover", "Ablations", "cost accounting", "proxy tra
 
 
 # ---------------------------------------------------------------------------------------------
-# Helpers
+# Reading the repository (the pure checkers live in docs_contract_helpers.py)
 # ---------------------------------------------------------------------------------------------
 
 
@@ -109,205 +142,299 @@ def read(rel: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def collapse(text: str) -> str:
-    """All whitespace runs replaced by one space, ends stripped."""
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def plain(text: str) -> str:
-    """Comment, emphasis, code and quote markers removed, then whitespace collapsed."""
-    return collapse(re.sub(r"[#*`>]", "", text))
-
-
-def fence_free_lines(text: str) -> list[tuple[int, str]]:
-    """(line number, line) for every line outside a fenced code block."""
-    out: list[tuple[int, str]] = []
-    in_fence = False
-    for no, line in enumerate(text.splitlines()):
-        if re.match(r"^\s*(```|~~~)", line):
-            in_fence = not in_fence
-            continue
-        if not in_fence:
-            out.append((no, line))
-    return out
-
-
-@dataclass(frozen=True)
-class Heading:
-    """A Markdown ATX heading and the line ranges of its text."""
-
-    level: int
-    title: str
-    line: int
-    own_end: int  # first line of the next heading of any level
-    full_end: int  # first line of the next heading of the same or a higher level
-
-
-def headings(text: str) -> list[Heading]:
-    """All headings outside code fences, in order."""
-    raw = [
-        (no, len(m.group(1)), m.group(2).strip())
-        for no, line in fence_free_lines(text)
-        if (m := re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line))
-    ]
-    total = len(text.splitlines())
-    result: list[Heading] = []
-    for i, (no, level, title) in enumerate(raw):
-        own_end = raw[i + 1][0] if i + 1 < len(raw) else total
-        full_end = next((n for n, lv, _ in raw[i + 1 :] if lv <= level), total)
-        result.append(Heading(level, title, no, own_end, full_end))
-    return result
-
-
-def lines_of(text: str, start: int, end: int) -> str:
-    return "\n".join(text.splitlines()[start:end])
-
-
-def section(text: str, pick: Callable[[Heading], bool], children: bool = True) -> str | None:
-    """Text of the first heading accepted by ``pick`` (with its sub-sections by default)."""
-    for h in headings(text):
-        if pick(h):
-            return lines_of(text, h.line, h.full_end if children else h.own_end)
-    return None
-
-
-def section_with(text: str, fragment: str) -> str | None:
-    """Section whose heading title contains ``fragment`` (case-insensitive)."""
-    return section(text, lambda h: fragment.lower() in h.title.lower())
-
-
-def slug(title: str) -> str:
-    """GitHub-style anchor of a heading title."""
-    s = re.sub(r"[^a-z0-9 \-]", "", title.lower())
-    return s.strip().replace(" ", "-")
-
-
-@dataclass(frozen=True)
-class Table:
-    """A Markdown table: header cells and data rows (cells stripped)."""
-
-    header: list[str]
-    rows: list[list[str]]
-    line: int
-
-
-def split_cells(line: str) -> list[str]:
-    """Cells of one table line; ``\\|`` is a literal pipe."""
-    body = line.strip().replace("\\|", "\x00")
-    if body.startswith("|"):
-        body = body[1:]
-    if body.endswith("|"):
-        body = body[:-1]
-    return [c.replace("\x00", "|").strip() for c in body.split("|")]
-
-
-SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
-
-
-def tables(text: str) -> list[Table]:
-    """Every table outside code fences. The separator row is dropped."""
-    lines = fence_free_lines(text)
-    found: list[Table] = []
-    i = 0
-    while i < len(lines) - 1:
-        no, line = lines[i]
-        nxt_no, nxt = lines[i + 1]
-        if line.lstrip().startswith("|") and nxt_no == no + 1 and SEPARATOR.match(nxt):
-            rows: list[list[str]] = []
-            j = i + 2
-            while j < len(lines) and lines[j][1].lstrip().startswith("|"):
-                rows.append(split_cells(lines[j][1]))
-                j += 1
-            found.append(Table(split_cells(line), rows, no + 1))
-            i = j
-        else:
-            i += 1
-    return found
-
-
 def roadmap_wp_ids() -> set[str]:
     """Ids (``04``, ``23a``) of the rows ``| WP-<id> |`` in the ROADMAP status table."""
     ids = re.findall(r"^\|\s*WP-(\d{2}[a-e]?)\s*\|", read("docs/ROADMAP.md"), re.MULTILINE)
     return set(ids)
 
 
+def line_index(text: str, prefix: str) -> int:
+    """Index of the first line that starts with ``prefix``; fail loudly when there is none."""
+    for i, line in enumerate(text.splitlines()):
+        if line.startswith(prefix):
+            return i
+    raise AssertionError(f"meta-test setup: no line starts with {prefix!r}")
+
+
+def replace_line(text: str, prefix: str, new: str) -> str:
+    """``text`` with the first line that starts with ``prefix`` replaced by ``new``."""
+    lines = text.splitlines()
+    lines[line_index(text, prefix)] = new
+    return "\n".join(lines) + "\n"
+
+
+def replace_once(text: str, old: str, new: str) -> str:
+    """``text`` with the first ``old`` replaced; fail when ``old`` is absent (stale mutation)."""
+    assert old in text, f"meta-test setup: {old!r} is not in the text any more"
+    return text.replace(old, new, 1)
+
+
+def wrap_table_in_fence(text: str, header_prefix: str) -> str:
+    """``text`` with the table whose header line starts with ``header_prefix`` put in a fence."""
+    lines = text.splitlines()
+    start = line_index(text, header_prefix)
+    end = start
+    while end < len(lines) and lines[end].strip():
+        end += 1
+    return "\n".join([*lines[:start], "```", *lines[start:end], "```", *lines[end:]]) + "\n"
+
+
 # ---------------------------------------------------------------------------------------------
 # 1. FACTS.md labels
 #    Every data row of every table has exactly one cell that is exactly REF, MEASURE, CALC, MODEL
 #    or PROXY (any column; name it "Label" or "Kind"). Exempt: the section 0 legend table, whose
-#    header row has the cells "Label" and "Meaning".
+#    header row has the cells "Label" and "Meaning". Every table line must start with a pipe
+#    (table_format_errors), and no fenced block may hold a numeric table row.
 #      REF     -> the row contains a URL (https://...)
-#      MEASURE -> the row contains a run id (run-<alnum>, e.g. run-0a1b) or the word "pending"
+#      MEASURE -> the VALUE cell (the "Value" or "Version" column, else the cell left of the
+#                 label) is `pending` or carries a run id: run- plus at least six characters of
+#                 [0-9a-z-], one a digit. A typed number plus "pending" elsewhere in the row fails.
+#      PROXY   -> the same value rule, and the row names GLM-4.7-Flash or Qwen3.6
 #      MODEL   -> the row contains "validation" (the validation error) or "pending"
-#      PROXY   -> the row names GLM-4.7-Flash or Qwen3.6
+#      CALC    -> the row shows arithmetic: an operator between numbers, an "=" or the word "sum"
+#    Rows of a rules table whose label is the first cell (section 6) have no value cell; for
+#    them the whole row is judged.
+#    Each checker is a pure function in docs_contract_helpers.py; the meta-tests below apply one
+#    mutation to the real FACTS.md text in memory and assert the checker reports it.
 # ---------------------------------------------------------------------------------------------
 
-
-def facts_label_rows() -> list[tuple[Table, list[str], list[str]]]:
-    """(table, row, label cells) for each data row of each non-legend table in FACTS.md."""
-    out = []
-    for t in tables(read("FACTS.md")):
-        if "Label" in t.header and "Meaning" in t.header:
-            continue
-        for row in t.rows:
-            out.append((t, row, [c for c in row if c in LABELS]))
-    return out
+# CALC rows that legitimately show no arithmetic, by exact first-cell text, with the reason.
+CALC_NO_ARITHMETIC_OK: dict[str, str] = {}
 
 
-def rows_labelled(label: str) -> list[tuple[Table, list[str]]]:
-    return [(t, row) for t, row, found in facts_label_rows() if found == [label]]
+def facts() -> str:
+    return read("FACTS.md")
 
 
-def row_name(t: Table, row: list[str]) -> str:
-    return f"table at FACTS.md line {t.line}, row starting '{row[0][:40]}'"
+def calc_errors(text: str) -> list[str]:
+    errors = label_errors(text, "CALC")
+    return [
+        e for e in errors if not any(f"row starting '{k[:40]}'" in e for k in CALC_NO_ARITHMETIC_OK)
+    ]
+
+
+def table_text(header: list[str], *rows: list[str]) -> str:
+    """A small Markdown table (with the blank line that ends it) for checker unit tests."""
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    lines += ["| " + " | ".join(r) + " |" for r in rows]
+    return "\n".join(lines) + "\n\n"
 
 
 def test_facts_has_tables() -> None:
-    assert facts_label_rows(), "FACTS.md has no labelled table rows"
+    assert label_rows(facts()), "FACTS.md has no labelled table rows"
 
 
 def test_every_facts_row_has_exactly_one_label() -> None:
-    bad = [row_name(t, row) for t, row, found in facts_label_rows() if len(found) != 1]
+    bad = label_count_errors(facts())
     assert not bad, (
         "each data row needs exactly one cell that is exactly one of "
         f"{', '.join(LABELS)} (add a Label or Kind column); missing or ambiguous in: {bad}"
     )
 
 
+@pytest.mark.parametrize("rel", ["FACTS.md", "SPEC.md", "docs/research-plan.md"])
+def test_every_table_line_starts_with_a_pipe(rel: str) -> None:
+    errors = table_format_errors(read(rel), rel)
+    assert not errors, "start every table header and row with '|': " + "; ".join(errors)
+
+
+def test_facts_fenced_blocks_hide_no_numeric_table() -> None:
+    errors = numeric_tables_in_fences(facts(), "FACTS.md")
+    assert not errors, (
+        "the table parser ignores fenced blocks, so a table row with a number there escapes the "
+        "label rules; take it out of the fence or label it: " + "; ".join(errors)
+    )
+
+
 def test_facts_ref_rows_carry_a_url() -> None:
-    bad = [
-        row_name(t, r) for t, r in rows_labelled("REF") if not re.search(r"https?://", " ".join(r))
-    ]
+    bad = label_errors(facts(), "REF")
     assert not bad, f"every REF row needs a source URL (https://...): {bad}"
 
 
 def test_facts_measure_rows_carry_a_run_id_or_pending() -> None:
-    bad = [
-        row_name(t, r)
-        for t, r in rows_labelled("MEASURE")
-        if not re.search(r"\brun-[0-9a-z]+|\bpending\b", " ".join(r))
-    ]
-    assert not bad, f"MEASURE rows need a run id (run-xxxx) or the word 'pending': {bad}"
+    bad = label_errors(facts(), "MEASURE")
+    assert not bad, f"MEASURE value cells need a run id (run-xxxxxx1) or 'pending': {bad}"
 
 
 def test_facts_model_rows_state_their_validation_error() -> None:
-    bad = [
-        row_name(t, r)
-        for t, r in rows_labelled("MODEL")
-        if not re.search(r"validation|\bpending\b", " ".join(r), re.IGNORECASE)
-    ]
+    bad = label_errors(facts(), "MODEL")
     assert not bad, (
         f"MODEL rows need the word 'validation' (the validation error) or 'pending': {bad}"
     )
 
 
-def test_facts_proxy_rows_name_the_proxy_model() -> None:
-    bad = [
-        row_name(t, r)
-        for t, r in rows_labelled("PROXY")
-        if not re.search(r"GLM-4\.7-Flash|Qwen3\.6", " ".join(r))
-    ]
-    assert not bad, f"PROXY rows must name the proxy model (GLM-4.7-Flash or Qwen3.6): {bad}"
+def test_facts_proxy_rows_carry_a_run_id_and_name_the_proxy_model() -> None:
+    bad = label_errors(facts(), "PROXY")
+    assert not bad, f"PROXY rows need a run id or 'pending' and the proxy model name: {bad}"
+
+
+def test_facts_calc_rows_show_their_arithmetic() -> None:
+    bad = calc_errors(facts())
+    assert not bad, f"CALC rows must show arithmetic (add the sum or product): {bad}"
+
+
+def test_calc_allow_list_names_real_rows() -> None:
+    names = {row[0] for _, row, _ in label_rows(facts())}
+    stale = [k for k in CALC_NO_ARITHMETIC_OK if k not in names]
+    assert not stale, f"CALC_NO_ARITHMETIC_OK lists rows that no longer exist: {stale}"
+
+
+# --- run-ID and value-cell rules on small tables ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("run-20261204-ab12", True),
+        ("run-a1b2c3", True),
+        ("run-day", False),
+        ("run-0a1b", False),  # four characters: too short to be an id
+        ("run-abcdefg", False),  # long enough but no digit
+        ("run-<id>", False),
+        ("running 3 times", False),
+    ],
+)
+def test_run_id_pattern(text: str, expected: bool) -> None:
+    assert bool(RUN_ID.search(text)) is expected
+
+
+@pytest.mark.parametrize(
+    ("value", "ok"),
+    [
+        ("pending", True),
+        ("pending (pinned in WP-08)", True),
+        ("run-20261204-ab12", True),
+        ("1,234 ms", False),
+        ("1,234 ms, see run-day", False),
+        ("1,234 ms (pending review)", False),
+        ("", False),
+    ],
+)
+@pytest.mark.parametrize("label", ["MEASURE", "PROXY"])
+def test_measure_and_proxy_value_cells(label: str, value: str, ok: bool) -> None:
+    text = table_text(
+        ["Quantity", "Value", "Label", "Note"],
+        ["p95 TTFT", value, label, "GLM-4.7-Flash, pending"],  # 'pending' elsewhere is no excuse
+    )
+    assert (label_errors(text, label) == []) is ok
+
+
+def test_value_cell_prefers_the_value_or_version_column() -> None:
+    t = Table(["Component", "Role", "Version", "Label", "Source"], [], 1)
+    assert value_cell(t, ["vLLM", "engine", "v0.34", "MEASURE", "x"], "MEASURE") == "v0.34"
+    t2 = Table(["Quantity", "Label", "Detail"], [], 1)
+    assert value_cell(t2, ["x", "CALC", "y"], "CALC") == "x"
+    t3 = Table(["Label", "Rule"], [], 1)
+    assert value_cell(t3, ["MEASURE", "y"], "MEASURE") is None
+
+
+def test_proxy_row_must_name_the_proxy_model() -> None:
+    text = table_text(["Quantity", "Value", "Label"], ["tokens per second", "pending", "PROXY"])
+    assert any("GLM-4.7-Flash or Qwen3.6" in e for e in label_errors(text, "PROXY"))
+    named = table_text(
+        ["Quantity", "Value", "Label"], ["tokens per second on Qwen3.6", "pending", "PROXY"]
+    )
+    assert label_errors(named, "PROXY") == []
+
+
+@pytest.mark.parametrize(
+    ("note", "ok"),
+    [
+        ("(512 × 1.40 + 256 × 4.40) / 768 = 2.40", True),
+        ("0.001386 × 3,600 = 4.9896, rounded", True),
+        ("751,226,191,872 × 1 + 2,103,729,152 × 2", True),
+        ("755,632,050,320 − 755,433,728,000", True),
+        ("328.34 / 141 = 2.33", True),
+        ("8 × 4.99", True),
+        ("the sum of the shard sizes", True),
+        ("11 - 3", True),
+        ("see https://example.org/a-1/2-3 for details", False),
+        ("measured on 2026-12-04, trust me", False),
+        ("about right", False),
+        ("", False),
+    ],
+)
+def test_calc_arithmetic_detector(note: str, ok: bool) -> None:
+    assert has_arithmetic(note) is ok
+    text = table_text(["Quantity", "Value", "Label", "Arithmetic"], ["x", "7", "CALC", note])
+    assert (label_errors(text, "CALC") == []) is ok
+
+
+# --- meta-tests: one mutation of the real FACTS.md text each, in memory only -------------------
+
+
+def test_meta_row_without_leading_pipe_is_reported() -> None:
+    """Mutation 1: a row without its leading pipe still renders on GitHub; the parser must not
+    silently stop there."""
+    text = facts()
+    assert table_format_errors(text) == []
+    mutated = replace_once(text, "\n| Experts | 256 routed", "\nExperts | 256 routed")
+    assert any("no leading pipe" in e for e in table_format_errors(mutated))
+    # the rows below it are still parsed, not skipped
+    assert len(label_rows(mutated)) == len(label_rows(text))
+
+
+def test_meta_header_without_leading_pipe_is_reported() -> None:
+    text = facts()
+    header = "| Label | May a value be printed? | Rule |"
+    mutated = replace_once(text, header, header[2:])
+    assert any("header row has no leading pipe" in e for e in table_format_errors(mutated))
+    # the table is still found (rows are labelled), not silently dropped
+    assert len(label_rows(mutated)) == len(label_rows(text))
+
+
+def test_meta_measure_typed_number_is_reported() -> None:
+    """Mutation 2: a typed number in the value cell, with 'pending' elsewhere in the row."""
+    text = facts()
+    assert label_errors(text, "MEASURE") == []
+    prefix = "| KV bytes per token as logged by the serving engine | pending | MEASURE |"
+    typed = replace_once(text, prefix, prefix.replace("| pending |", "| 95,232 B |"))
+    assert any("typed number" in e for e in label_errors(typed, "MEASURE"))
+    elsewhere = replace_once(
+        text, prefix, prefix.replace("| pending |", "| 95,232 B (not pending) |")
+    )
+    assert label_errors(elsewhere, "MEASURE") != []
+    fake_id = replace_once(text, prefix, prefix.replace("| pending |", "| run-day |"))
+    assert label_errors(fake_id, "MEASURE") != []
+
+
+def test_meta_measure_value_cell_in_version_column_is_checked() -> None:
+    text = facts()
+    mutated = replace_once(
+        text, "| pending (pinned in WP-08 and WP-24) | MEASURE |", "| v0.34.0 | MEASURE |"
+    )
+    assert label_errors(mutated, "MEASURE") != []
+
+
+def test_meta_proxy_row_without_run_id_is_reported() -> None:
+    """Mutation 3: FACTS has no PROXY row yet, so one is appended to the real text."""
+    header = ["Quantity", "Value", "Label", "Note"]
+    good = table_text(
+        header, ["Capacity on GLM-4.7-Flash", "pending", "PROXY", "reproduce: make x"]
+    )
+    bad = table_text(header, ["Capacity on GLM-4.7-Flash", "812 tok/s", "PROXY", "pending"])
+    assert label_errors(facts() + "\n" + good, "PROXY") == []
+    assert any("typed number" in e for e in label_errors(facts() + "\n" + bad, "PROXY"))
+
+
+def test_meta_calc_row_without_arithmetic_is_reported() -> None:
+    """Mutation 4: a CALC row with a wrong value and no arithmetic."""
+    text = facts()
+    assert calc_errors(text) == []
+    row = "| Latent KV values per token | 44,929 | CALC | trust me |"
+    mutated = replace_line(text, "| Latent KV values per token |", row)
+    assert any("Latent KV values per token" in e for e in calc_errors(mutated))
+
+
+def test_meta_numeric_table_inside_a_fence_is_reported() -> None:
+    """Mutation 5: a numeric table hidden in a code fence, and a real table moved into one."""
+    text = facts()
+    assert numeric_tables_in_fences(text) == []
+    hidden = text + "\n```\n| Quantity | Value |\n|---|---|\n| p95 TTFT | 812 ms |\n```\n"
+    assert numeric_tables_in_fences(hidden) != []
+    wrapped = wrap_table_in_fence(text, "| Property | Value | Label | Source |")
+    assert numeric_tables_in_fences(wrapped) != []
+    assert len(label_rows(wrapped)) < len(label_rows(text)), "the fence hides rows from the parser"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -456,25 +583,276 @@ def test_old_429_wording_is_gone(name: str) -> None:
     )
 
 
-def test_metrics_behaviour_surface_is_unchanged() -> None:
-    """Smoke test: WP-03 is wording only; WP-04 changes behaviour."""
-    metrics = importlib.import_module("harness.metrics")
-    assert callable(metrics.summarize)
-    assert callable(metrics.find_ceiling)
+def facts_section(number: str) -> str:
+    sec = numbered_section(facts(), number)
+    assert sec is not None, f"FACTS.md needs a section whose heading starts with '{number}'"
+    return sec
+
+
+def test_429_rule_is_inside_facts_section_5() -> None:
+    """The rule belongs to the metric definitions (section 5), not merely somewhere in the file."""
+    assert RULE_429 in plain(facts_section("5")), (
+        f"FACTS section 5 (the section whose heading starts '5') must contain exactly: {RULE_429}"
+    )
+
+
+def test_meta_429_rule_moved_out_of_section_5_is_reported() -> None:
+    """Mutation 10: the sentence still in the file, but moved out of section 5."""
+    text = facts()
+    assert RULE_429 in plain(numbered_section(text, "5") or "")
+    moved = remove_phrase(text, RULE_429) + "\n" + RULE_429 + "\n"
+    assert RULE_429 in plain(moved), "the whole-file check alone would still pass"
+    assert RULE_429 not in plain(numbered_section(moved, "5") or ""), (
+        "the in-section check must fail"
+    )
+
+
+# ---------------------------------------------------------------------------------------------
+# 5a. Metric definitions in FACTS section 5 (WP-04 implements them, so they must not vanish)
+# ---------------------------------------------------------------------------------------------
+
+
+def delete_block(text: str, pattern: str) -> str:
+    """``text`` without the one block that matches ``pattern`` (DOTALL off); it must match once."""
+    out, n = re.subn(pattern, "", text, flags=re.DOTALL)
+    assert n == 1, f"meta-test setup: pattern {pattern!r} matched {n} times, not once"
+    return out
+
+
+def test_facts_section_5_keeps_its_definitions() -> None:
+    errors = definition_errors(facts_section("5"))
+    assert not errors, "; ".join(errors)
+
+
+@pytest.mark.parametrize(
+    ("what", "pattern", "expected"),
+    [
+        (
+            "the TTFT-visible definition",
+            r"\n  - \*TTFT-visible\*:[^\n]*(?:\n    [^\n]*)*",
+            "ttft-visible",
+        ),
+        (
+            "the TTFT-reasoning definition",
+            r"\n  - \*TTFT-reasoning\*:[^\n]*(?:\n    [^\n]*)*",
+            "ttft-reasoning",
+        ),
+        (
+            "the best-cost point bullet",
+            r"\n- \*\*Best-cost point\.\*\*[^\n]*(?:\n  [^\n]*)*",
+            "best-cost point",
+        ),
+        ("the no-5xx burst criterion", r"\n  4\. no 5xx[^\n]*", "no 5xx"),
+        ("the 429-fraction burst criterion", r"\n  2\. the 429 fraction[^\n]*", "429 fraction"),
+        (
+            "the contiguous full-SLO ceiling bullet",
+            r"\n- \*\*Full-SLO ceiling \(contiguous\)\.\*\*[^\n]*(?:\n  [^\n]*)*",
+            "full-slo ceiling",
+        ),
+    ],
+)
+def test_meta_deleted_definition_is_reported(what: str, pattern: str, expected: str) -> None:
+    """Mutation 12: delete one definition from FACTS and the check must name what is missing."""
+    text = facts()
+    assert definition_errors(numbered_section(text, "5") or "") == []
+    mutated = delete_block(text, pattern)
+    errors = definition_errors(numbered_section(mutated, "5") or "")
+    assert errors, f"deleting {what} was not detected"
+    assert any(expected in e.lower() for e in errors), (errors, expected)
+
+
+def test_meta_best_cost_without_passes_is_reported() -> None:
+    text = facts()
+    sec = facts_section("5")
+    bullet = next(b for b in re.split(r"\n(?=- )", sec) if b.startswith("- **Best-cost point."))
+    weaker = bullet.replace("every SLO term passes", "every SLO term holds")
+    assert weaker != bullet
+    mutated = replace_once(text, bullet, weaker)
+    assert definition_errors(numbered_section(mutated, "5") or "") != []
+
+
+# ---------------------------------------------------------------------------------------------
+# 5b. FACTS section 5.1 states the same SLO numbers as loadtest/slo.yaml
+# ---------------------------------------------------------------------------------------------
+
+
+def slo_yaml() -> dict[str, Any]:
+    data = yaml.safe_load(read("loadtest/slo.yaml"))
+    assert isinstance(data, dict), "loadtest/slo.yaml must be a mapping"
+    return data
+
+
+def facts_slo_section() -> str:
+    sec = numbered_section(facts(), "5.1")
+    assert sec is not None, "FACTS.md needs a section 5.1 (the SLO targets)"
+    return sec
+
+
+def test_facts_5_1_states_the_numbers_of_slo_yaml() -> None:
+    errors = slo_mismatches(slo_yaml(), facts_slo_section())
+    assert not errors, "; ".join(errors)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("2,000 ms", "2,500 ms"),
+        ("20 s", "30 s"),
+        ("at least 99%", "at least 98%"),
+        ("at least 95%", "at least 90%"),
+        ("512-in", "1024-in"),
+        ("256-out", "512-out"),
+    ],
+)
+def test_meta_changed_slo_number_in_facts_is_reported(old: str, new: str) -> None:
+    """Mutation 9: change one number in the FACTS text and the check must fail."""
+    sec = facts_slo_section()
+    assert slo_mismatches(slo_yaml(), sec) == []
+    assert slo_mismatches(slo_yaml(), replace_once(sec, old, new)) != []
+
+
+@pytest.mark.parametrize(
+    ("section_name", "key", "value"),
+    [
+        ("targets", "ttft_p95_ms", 2500),
+        ("targets", "e2e_p99_s", 25),
+        ("targets", "success_rate", 0.995),
+        ("targets", "goodput_fraction", 0.9),
+        ("request", "prompt_tokens", 1024),
+        ("request", "output_tokens", 128),
+    ],
+)
+def test_meta_changed_slo_yaml_value_is_reported(section_name: str, key: str, value: float) -> None:
+    slo = json.loads(json.dumps(slo_yaml()))
+    slo[section_name][key] = value
+    assert slo_mismatches(slo, facts_slo_section()) != []
+
+
+def test_new_slo_target_without_a_formatter_is_reported() -> None:
+    slo = json.loads(json.dumps(slo_yaml()))
+    slo["targets"]["queue_wait_ms"] = 100
+    assert any("queue_wait_ms" in e for e in slo_mismatches(slo, facts_slo_section()))
+
+
+# ---------------------------------------------------------------------------------------------
+# 5c. docstring-only edits: WP-03 changed the wording of five Python files and nothing else
+#     The fixture holds the SHA-256 of each file's AST with docstrings removed, generated from the
+#     files as of WP-03 (verified AST-identical to main apart from docstrings). Formatting changes
+#     do not move it. WP-04 rewrites harness/metrics.py on purpose and deletes this check for that
+#     file; update the fixture in the same PR (python tests/docs_contract_helpers.py
+#     write-ast-fixture).
+# ---------------------------------------------------------------------------------------------
+
+
+def ast_fixture() -> dict[str, str]:
+    data = json.loads(read(AST_FIXTURE))
+    files = data["files"]
+    assert isinstance(files, dict), f"{AST_FIXTURE} needs a 'files' object"
+    return {str(k): str(v) for k, v in files.items()}
+
+
+def test_ast_fixture_covers_the_agreed_files() -> None:
+    assert sorted(ast_fixture()) == sorted(AST_FILES)
+
+
+@pytest.mark.parametrize("rel", AST_FILES)
+def test_wp03_changed_only_docstrings_in(rel: str) -> None:
+    """WP-04 rewrites harness/metrics.py on purpose and deletes this check for that file; update
+    the fixture in the same PR."""
+    got = docstring_stripped_hash(read(rel))
+    assert got == ast_fixture()[rel], (
+        f"{rel}: code changed (the AST without docstrings differs from {AST_FIXTURE}). WP-03 is "
+        "wording only. If the change is intended and belongs to a later WP, regenerate the "
+        "fixture in the same PR: python tests/docs_contract_helpers.py write-ast-fixture"
+    )
+
+
+def test_ast_fixture_matches_a_fresh_computation() -> None:
+    assert ast_fixture_hashes(ROOT) == ast_fixture()
+
+
+def test_meta_docstring_edit_keeps_the_hash() -> None:
+    """Mutation 13a: a changed docstring or a blank-line change is invisible to the check."""
+    for rel in AST_FILES:
+        source = read(rel)
+        base = docstring_stripped_hash(source)
+        doc = ast.get_docstring(ast.parse(source), clean=False)
+        assert doc, f"{rel} has no module docstring to rewrite"
+        rewritten = source.replace(doc, "A different docstring.", 1)
+        assert rewritten != source, f"{rel}: could not rewrite the docstring in the source text"
+        assert docstring_stripped_hash(rewritten) == base, rel
+        assert docstring_stripped_hash(source.replace("\n\n\n", "\n\n")) == base, rel
+
+
+@pytest.mark.parametrize("rel", AST_FILES)
+def test_meta_appending_a_code_token_changes_the_hash(rel: str) -> None:
+    """Mutation 13b: any code change moves the hash."""
+    source = read(rel)
+    assert docstring_stripped_hash(source + "\nEXTRA_TOKEN = 1\n") != docstring_stripped_hash(
+        source
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("ttft_s <= slo", "ttft_s < slo"),
+        ("e2e_s <= slo", "e2e_s < slo"),
+        ("is not None and", "is None and"),
+    ],
+)
+def test_meta_changing_one_token_in_metrics_changes_the_hash(old: str, new: str) -> None:
+    source = read("harness/metrics.py")
+    mutated = replace_once(source, old, new)
+    assert docstring_stripped_hash(mutated) != docstring_stripped_hash(source)
+
+
+# ---------------------------------------------------------------------------------------------
+# 5d. FACTS section 6 (what the surfaces may state, by label) keeps the PROXY rules
+# ---------------------------------------------------------------------------------------------
+
+
+def test_facts_section_6_keeps_the_proxy_rules() -> None:
+    errors = claim_type_errors(facts_section("6"))
+    assert not errors, "; ".join(errors)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ["Never presented as GLM-5.3", "A PROXY number is never printed without a run ID."],
+)
+def test_meta_deleted_proxy_phrase_in_section_6_is_reported(phrase: str) -> None:
+    """Mutation 11: delete the phrase from section 6 only (section 0 keeps its own copy)."""
+    text = facts()
+    sec = facts_section("6")
+    assert claim_type_errors(sec) == []
+    mutated_sec = remove_phrase(sec, phrase)
+    assert mutated_sec != sec, "meta-test setup: the phrase is not in section 6 any more"
+    mutated = replace_once(text, sec, mutated_sec)
+    assert claim_type_errors(numbered_section(mutated, "6") or "") != []
 
 
 # ---------------------------------------------------------------------------------------------
 # 6. Wording sweep
-#    No "capstone", "student(s)" or "graded" as a whole word (case-insensitive, so "degraded" is
-#    fine) in: docs/*.md (top level, except lab-coverage, ROADMAP, ci), docs/prereg/*.md, FACTS.md,
-#    SPEC.md, and every .py under harness/ gateway/ analysis/ engine/. README.md and
-#    website/index.html are owned by later WPs (OWNED_BY_LATER_WP) and only checked to exist.
+#    The words "cap-stone", "stud-ent(s)" and "grad-ed" (spelled out in docs_contract_helpers.py
+#    from fragments, so no file contains them) are banned as whole words, case-insensitive (so
+#    "degraded" is fine), in: docs/*.md (top level, except lab-coverage, ROADMAP, ci),
+#    docs/prereg/*.md, docs/wp/*.md (except the briefs in SWEEP_ALLOWED_BRIEFS, which describe the
+#    sweep itself), FACTS.md, SPEC.md, and every .py under harness/ gateway/ analysis/ engine/
+#    tools/ tests/. No Python file is exempt, this one included, because the words are built from
+#    fragments. README.md and website/index.html are owned by later WPs (OWNED_BY_LATER_WP) and
+#    only checked to exist.
 # ---------------------------------------------------------------------------------------------
 
 
 def swept_files() -> list[Path]:
     files = [p for p in sorted((ROOT / "docs").glob("*.md")) if p.name not in SWEEP_EXCLUDED_DOCS]
     files += sorted((ROOT / "docs" / "prereg").glob("*.md"))
+    files += [
+        p
+        for p in sorted((ROOT / "docs" / "wp").glob("*.md"))
+        if p.relative_to(ROOT).as_posix() not in SWEEP_ALLOWED_BRIEFS
+    ]
     files += [ROOT / "FACTS.md", ROOT / "SPEC.md"]
     for d in SWEEP_PY_DIRS:
         files += sorted((ROOT / d).rglob("*.py"))
@@ -486,6 +864,15 @@ def test_swept_file_list_is_not_empty() -> None:
     assert {"FACTS.md", "SPEC.md", "docs/research-plan.md", "harness/metrics.py"} <= names
 
 
+def test_sweep_covers_the_wp_briefs_tools_and_tests() -> None:
+    names = {p.relative_to(ROOT).as_posix() for p in swept_files()}
+    assert "docs/wp/WP-04.md" in names, "docs/wp/*.md must be swept"
+    assert "tools/guard_names.py" in names, "tools/*.py must be swept"
+    assert "tests/test_docs_contract.py" in names, "tests/*.py must be swept, this file included"
+    assert "tests/docs_contract_helpers.py" in names
+    assert not names & set(SWEEP_ALLOWED_BRIEFS), "allow-listed briefs must not be swept"
+
+
 @pytest.mark.parametrize("rel", sorted(OWNED_BY_LATER_WP))
 def test_allow_listed_files_still_exist(rel: str) -> None:
     assert (ROOT / rel).is_file(), (
@@ -493,18 +880,83 @@ def test_allow_listed_files_still_exist(rel: str) -> None:
     )
 
 
-def test_no_capstone_student_or_graded_wording() -> None:
-    hits = []
-    for p in swept_files():
-        for no, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-            if BANNED_WORDS.search(line):
-                hits.append(f"{p.relative_to(ROOT).as_posix()}:{no}")
-    assert not hits, f"remove 'capstone', 'student' and 'graded' at: {hits}"
+@pytest.mark.parametrize("rel", sorted(SWEEP_ALLOWED_BRIEFS))
+def test_sweep_allow_list_is_not_stale(rel: str) -> None:
+    """An allow-listed brief must still need the exception; otherwise sweep it like the rest."""
+    assert banned_word_lines(read(rel)), (
+        f"{rel} no longer contains a banned word; drop it from SWEEP_ALLOWED_BRIEFS"
+    )
+
+
+def test_no_banned_wording_in_the_swept_files() -> None:
+    hits = [
+        f"{p.relative_to(ROOT).as_posix()}:{no}"
+        for p in swept_files()
+        for no in banned_word_lines(p.read_text(encoding="utf-8"))
+    ]
+    assert not hits, f"remove the banned framing words (see BANNED_WORDS) at: {hits}"
+
+
+# the banned words, built here from fragments for the meta-tests
+_WORDS = ["cap" + "stone", "stud" + "ent", "stud" + "ents", "grad" + "ed", "Cap" + "stone"]
+
+
+@pytest.mark.parametrize("word", _WORDS)
+def test_banned_word_detector(word: str) -> None:
+    assert banned_word_lines(f"a line\nabout a {word} project\n") == [2]
+    assert banned_word_lines(f"un{word}s are not whole words") == []
+
+
+def test_banned_word_detector_ignores_degraded() -> None:
+    assert banned_word_lines("the service is de" + "grad" + "ed under load") == []
+
+
+@pytest.mark.parametrize(
+    "rel", ["docs/wp/WP-04.md", "docs/wp/WP-02.md", "tools/guard_names.py", "tests/test_shed.py"]
+)
+@pytest.mark.parametrize("word", _WORDS[:2] + _WORDS[3:4])
+def test_meta_banned_word_in_a_brief_tool_or_test_is_reported(rel: str, word: str) -> None:
+    """Mutation 7: the word appended to a real brief, tool or test file (in memory only)."""
+    text = read(rel)
+    assert banned_word_lines(text) == []
+    assert banned_word_lines(text + f"\nThis is for a {word} project.\n") != []
 
 
 @pytest.mark.parametrize("rel", ["FACTS.md", "docs/research-plan.md", "SPEC.md"])
 def test_documents_are_about_glm_5_3(rel: str) -> None:
     assert "GLM-5.3" in read(rel), f"{rel} must name GLM-5.3"
+
+
+def test_spec_names_glm_5_2_only_as_a_reference() -> None:
+    """SPEC.md must not name GLM-5.2 as the target: only on a line with REF, lineage, superseded
+    or a URL."""
+    errors = glm_5_2_errors(read("SPEC.md"), "SPEC.md")
+    assert not errors, "; ".join(errors)
+
+
+@pytest.mark.parametrize(
+    ("line", "ok"),
+    [
+        ("The target model is GLM-5.2.", False),
+        ("Serve GLM-5.2 on 8×H200", False),
+        ("GLM-5.2 (REF) is the previous generation", True),
+        ("GLM-5.2 5.2 REF", True),
+        ("lineage: GLM-5.2 then GLM-5.3", True),
+        ("GLM-5.2 is superseded", True),
+        ("see https://huggingface.co/zai-org/GLM-5.2", True),
+        ("GLM-5.3 is the target", True),
+    ],
+)
+def test_glm_5_2_line_rule(line: str, ok: bool) -> None:
+    assert (glm_5_2_errors(line, "x") == []) is ok
+
+
+def test_meta_spec_retargeted_to_glm_5_2_is_reported() -> None:
+    """Mutation 8: SPEC.md names GLM-5.2 as the target."""
+    text = read("SPEC.md")
+    assert glm_5_2_errors(text, "SPEC.md") == []
+    assert glm_5_2_errors(text.replace("GLM-5.3", "GLM-5.2"), "SPEC.md") != []
+    assert glm_5_2_errors(text + "\nTarget model: GLM-5.2\n", "SPEC.md") != []
 
 
 def test_research_plan_does_not_mention_glm_5_2() -> None:
@@ -700,6 +1152,43 @@ def test_matched_control_table_covers_each_study(wp: str) -> None:
     sec = section_with(plan(), "Matched control")
     assert sec is not None, "research-plan.md needs a heading containing 'Matched control'"
     assert re.search(rf"{wp}(?![0-9a-z])", sec), f"the Matched control section must name {wp}"
+
+
+def test_matched_control_table_has_no_empty_cells() -> None:
+    errors = empty_cell_errors(plan(), "Matched control", "docs/research-plan.md")
+    assert not errors, "fill every cell of the Matched control table: " + "; ".join(errors)
+
+
+@pytest.mark.parametrize(
+    ("row_prefix", "column"),
+    [("| WP-17 ", 2), ("| WP-17 ", 4), ("| WP-14 ", 1), ("| WP-23e ", 3), ("| WP-23b ", 4)],
+)
+def test_meta_emptied_matched_control_cell_is_reported(row_prefix: str, column: int) -> None:
+    """Mutation 6: empty one cell of a Matched control row."""
+    text = plan()
+    assert empty_cell_errors(text, "Matched control", "plan") == []
+    line = text.splitlines()[line_index(text, row_prefix)]
+    cells = line.strip().strip("|").split("|")
+    cells[column] = "  "
+    mutated = replace_line(text, row_prefix, "|" + "|".join(cells) + "|")
+    errors = empty_cell_errors(mutated, "Matched control", "plan")
+    assert errors and "is empty" in errors[0], errors
+
+
+def test_meta_matched_control_row_with_a_missing_cell_is_reported() -> None:
+    text = plan()
+    line = text.splitlines()[line_index(text, "| WP-17 ")]
+    mutated = replace_line(text, "| WP-17 ", line.rsplit("|", 2)[0] + "|")
+    assert any("cells" in e for e in empty_cell_errors(mutated, "Matched control", "plan"))
+
+
+def test_empty_cell_checker_on_a_small_table() -> None:
+    ok = "## Matched control\n\n" + table_text(["A", "B"], ["1", "2"])
+    assert empty_cell_errors(ok, "Matched control", "x") == []
+    bad = "## Matched control\n\n" + table_text(["A", "B"], ["1", ""])
+    assert empty_cell_errors(bad, "Matched control", "x") != []
+    assert empty_cell_errors("## Other\n\ntext", "Matched control", "x") != []
+    assert empty_cell_errors("## Matched control\n\ntext", "Matched control", "x") != []
 
 
 @pytest.mark.parametrize("needle", ["frozen run plan", "docs/parked.md", "inconclusive"])

@@ -21,8 +21,8 @@ carries exactly one of five labels, and a row never claims more than its label a
 | REF | A figure from a cited primary source, carried with its URL. We cite it; we did not produce it. |
 | MEASURE | A value produced by a run of the harness. MEASURE means carries a run ID (`run-<id>`). A MEASURE row with no run yet says `pending` and gives the command that will produce it. |
 | CALC | Arithmetic on pinned facts, shown as arithmetic. It is not a measurement. |
-| MODEL | Simulator output. It is always shown with its validation error against held-out measured points, or marked `pending` until that validation exists. |
-| PROXY | Measured on a stand-in model (GLM-4.7-Flash or Qwen3.6), not on GLM-5.3. PROXY results are never presented as GLM-5.3 results. |
+| MODEL | Simulator output. It names the simulator version and the run IDs it was calibrated on, and it is always shown with its validation error against held-out measured points, or marked `pending` until that validation exists. |
+| PROXY | Measured on a stand-in model (GLM-4.7-Flash or Qwen3.6), not on GLM-5.3. A PROXY value carries a run ID (or `pending`) and names the proxy model. PROXY results are never presented as GLM-5.3 results. |
 
 In words:
 
@@ -33,9 +33,11 @@ In words:
   typed by hand.
 - **CALC** is used for weight-memory sizing, per-token KV bytes and rate-times-hours costs. Where a
   quantity needs a detail we have not pinned, it becomes a MEASURE row rather than a guess.
-- **MODEL** output is never mixed with measurements in one cell.
+- **MODEL** output names the simulator version and the run IDs it was calibrated on, shows its
+  validation error (or `pending`), and is never mixed with measurements in one cell.
 - **PROXY** results transfer to GLM-5.3 only at short contexts (2k tokens or fewer). Long-context
-  findings stay proxy-only. A PROXY row names the proxy model it was measured on.
+  findings stay proxy-only. A PROXY value names the proxy model it was measured on and carries a
+  run ID (or `pending`); without one it is not printed.
 
 A results table may mix labels, one label per row. It may never show a PROXY, MODEL or
 `pending` value as if it were a GLM-5.3 measurement. Failed and aborted runs keep their manifests
@@ -58,26 +60,30 @@ Two smaller disciplines that a sharp reader checks:
 | Model id | `zai-org/GLM-5.3`, architecture `glm_moe_dsa` (`GlmMoeDsaForCausalLM`) | REF | [HF: zai-org/GLM-5.3](https://huggingface.co/zai-org/GLM-5.3) · [config.json](https://huggingface.co/zai-org/GLM-5.3/blob/main/config.json) |
 | Developer | Z.ai | REF | [HF: zai-org/GLM-5.3](https://huggingface.co/zai-org/GLM-5.3) |
 | Release | August 2026 | REF | [artificialanalysis.ai/models/glm-5-3](https://artificialanalysis.ai/models/glm-5-3) |
-| Total parameters | 753B (753,329,940,480 in the safetensors header) | REF | [HF: zai-org/GLM-5.3](https://huggingface.co/zai-org/GLM-5.3) |
-| Active parameters per token | ~40B (Mixture-of-Experts) | REF | [artificialanalysis.ai/models/glm-5-3](https://artificialanalysis.ai/models/glm-5-3) |
+| Total parameters | 753B (753,329,940,480 in the Hub's safetensors parameter summary) | REF | [HF: zai-org/GLM-5.3](https://huggingface.co/zai-org/GLM-5.3) |
+| Active parameters per token | ~40B (Mixture-of-Experts). The vLLM recipe says "~743B (39B active)"; this study uses the Hub's 753B and Artificial Analysis's ~40B, and flags the recipe's rounder, lower figures as a discrepancy it did not resolve | REF | [artificialanalysis.ai/models/glm-5-3](https://artificialanalysis.ai/models/glm-5-3) · [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) |
 | Experts | 256 routed, 8 active per token, plus 1 shared | REF | [config.json](https://huggingface.co/zai-org/GLM-5.3/blob/main/config.json) |
 | Context window | 1,048,576 positions (`max_position_embeddings`); "1M tokens" | REF | [config.json](https://huggingface.co/zai-org/GLM-5.3/blob/main/config.json) · [artificialanalysis.ai/models/glm-5-3](https://artificialanalysis.ai/models/glm-5-3) |
-| Weight precision | Natively FP8 (`e4m3`, 128 × 128 block scales, dynamic activations); embeddings and `lm_head` stay unconverted. Tensor census in the file header: 751,226,191,872 F8_E4M3, 2,103,729,152 BF16, 19,456 F32 | REF | [HF: zai-org/GLM-5.3](https://huggingface.co/zai-org/GLM-5.3) · [config.json](https://huggingface.co/zai-org/GLM-5.3/blob/main/config.json) |
+| Weight precision | Natively FP8 (`e4m3`, 128 × 128 block scales, dynamic activations); embeddings and `lm_head` stay unconverted. Tensor census from the Hub's safetensors parameter summary (elements, not bytes): 751,226,191,872 F8_E4M3, 2,103,729,152 BF16, 19,456 F32. The summary's F32 count omits the `*weight_scale_inv` block scales (section 3) | REF | [HF: zai-org/GLM-5.3](https://huggingface.co/zai-org/GLM-5.3) (Hub API: https://huggingface.co/api/models/zai-org/GLM-5.3) · [config.json](https://huggingface.co/zai-org/GLM-5.3/blob/main/config.json) |
 | Layers | 78 | REF | [config.json](https://huggingface.co/zai-org/GLM-5.3/blob/main/config.json) |
 | Attention | Multi-head latent attention (`kv_lora_rank` 512, `qk_rope_head_dim` 64) with a sparse-attention indexer (`index_head_dim` 128, `index_n_heads` 32, `index_topk` 2048). 21 of the 78 layers run their own indexer (`full`: layers 0, 1, 2, then every fourth layer from 6 to 74); the other 57 share one (`index_topk_freq` 4) | REF | [config.json](https://huggingface.co/zai-org/GLM-5.3/blob/main/config.json) |
 | Multi-token prediction (MTP) | One MTP layer (`num_nextn_predict_layers` 1); the vLLM recipe enables it with `--speculative-config.method mtp` | REF | [config.json](https://huggingface.co/zai-org/GLM-5.3/blob/main/config.json) · [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) |
-| Thinking | Always on. Only `reasoning_effort` is controllable: `low`, `high` or `max`; it defaults to `max` if omitted or set to any other value | REF | [HF: zai-org/GLM-5.3](https://huggingface.co/zai-org/GLM-5.3) |
+| Thinking | Always on (the vLLM recipe: the generation prompt opens a `<think>` block unconditionally). Only `reasoning_effort` is controllable: `low`, `high` or `max`; it defaults to `max` if omitted or set to any other value (the model card) | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) (always on) · [HF: zai-org/GLM-5.3](https://huggingface.co/zai-org/GLM-5.3) (effort levels) |
 | Chat-template flag | `clear_thinking` defaults to `false`; the card recommends `true` for chat | REF | [HF: zai-org/GLM-5.3](https://huggingface.co/zai-org/GLM-5.3) |
-| Licence | MIT-like licence (file name `glm-5.3`, Z.ai copyright) with a security-review clause for very large model-as-a-service operators; it does not restrict publishing benchmarks. The grant names "publish" among the permitted acts. The clause applies only to a licensee, or an affiliate, that operates a model-as-a-service business and has more than 10 billion US dollars of aggregate revenue over any 12 consecutive months | REF | [GLM-5.3 LICENSE](https://huggingface.co/zai-org/GLM-5.3/blob/main/LICENSE) |
+| Licence | MIT-like licence (Z.AI copyright) with a security-review clause for very large model-as-a-service operators; it does not restrict publishing benchmarks. The grant names "publish" among the permitted acts. The clause is triggered when the licensee or any of its affiliates operates a Model as a Service business and the aggregate revenue of the licensee and its affiliates exceeds 10 billion US dollars over any consecutive 12 months; the licensee must then pass Z.AI's security review before using the software or its derivatives for any commercial purpose | REF | [GLM-5.3 LICENSE](https://huggingface.co/zai-org/GLM-5.3/blob/main/LICENSE) |
 
 Note on provenance: the Hugging Face card does not state the active-parameter count, the maximum
-output length or the MTP acceptance length for GLM-5.3. The first comes from Artificial Analysis;
-the other two are under "Facts not yet pinned" below.
+output length or the MTP acceptance length for GLM-5.3. The first comes from Artificial Analysis
+(the vLLM recipe gives a slightly different figure, see the row above); the other two are under
+"Facts not yet pinned" below. The card's `163,840`-token figure is the generation limit of its own
+evaluation runs, not a model limit.
 
 ### GLM-5.2 (superseded; rows kept for continuity, all REF)
 
 Artificial Analysis marks GLM-5.2 deprecated and superseded by GLM-5.3 (REF, [source](https://artificialanalysis.ai/models/glm-5-2)). These rows were pinned
 before the target moved and stay as labelled references; nothing in the study is served on them.
+An earlier "maximum output tokens" row was an evaluation generation setting, not a model limit,
+and is dropped for the same reason section 7 refuses that kind of evidence.
 
 | Property | Value (GLM-5.2 REF) | Label | Source |
 |---|---|---|---|
@@ -85,7 +91,6 @@ before the target moved and stay as labelled references; nothing in the study is
 | Total parameters | 753B (one aggregator paraphrased 744B; the card figure is used) | REF | [HF: zai-org/GLM-5.2](https://huggingface.co/zai-org/GLM-5.2) |
 | Active parameters / token | ~40B (Mixture-of-Experts) | REF | [artificialanalysis.ai/models/glm-5-2](https://artificialanalysis.ai/models/glm-5-2) |
 | Context window | 1,000,000 tokens | REF | [HF: zai-org/GLM-5.2](https://huggingface.co/zai-org/GLM-5.2) |
-| Max output tokens | up to 163,840 (reasoning); 128K typical | REF | [HF: zai-org/GLM-5.2](https://huggingface.co/zai-org/GLM-5.2) |
 | Licence | MIT, no regional limits (as pinned earlier; the GLM-5.3 licence in section 1 is the one that applies to this study) | REF | [HF: zai-org/GLM-5.2](https://huggingface.co/zai-org/GLM-5.2) |
 | Attention | Sparse attention with IndexShare (one indexer reused across every four sparse-attention layers) | REF | [HF: zai-org/GLM-5.2](https://huggingface.co/zai-org/GLM-5.2) |
 | Speculative decoding | Improved MTP layer, acceptance length up to +20% | REF | [HF: zai-org/GLM-5.2](https://huggingface.co/zai-org/GLM-5.2) |
@@ -97,11 +102,12 @@ the sums of the `.safetensors` files in each repository's file listing.
 
 | Model | Precision | Weights on disk | Licence | Role | Label | Source |
 |---|---|---|---|---|---|---|
-| `zai-org/GLM-4.7-Flash` | BF16 | 62,444,175,504 B (58.16 GiB); about 31B parameters, a "30B-A3B" MoE; 1×H200 | MIT | Primary proxy; shares GLM-5.3's `tokenizer.json` byte for byte (SHA-256 `19e77364…`). The chat template and the reasoning-parser name differ (see note) | REF | [HF: zai-org/GLM-4.7-Flash](https://huggingface.co/zai-org/GLM-4.7-Flash) · [tokenizer.json](https://huggingface.co/zai-org/GLM-4.7-Flash/blob/main/tokenizer.json) · [GLM-5.3 tokenizer.json](https://huggingface.co/zai-org/GLM-5.3/blob/main/tokenizer.json) |
+| `zai-org/GLM-4.7-Flash` | BF16 | 62,444,175,504 B (58.16 GiB); about 31B parameters, a "30B-A3B" MoE; context window 202,752 positions (`max_position_embeddings` in config.json, `model_type` `glm4_moe_lite`); 1×H200 | MIT | Primary proxy; shares GLM-5.3's `tokenizer.json` byte for byte (SHA-256 `19e77364…`). The chat template and the reasoning-parser name differ (see note) | REF | [HF: zai-org/GLM-4.7-Flash](https://huggingface.co/zai-org/GLM-4.7-Flash) · [tokenizer.json](https://huggingface.co/zai-org/GLM-4.7-Flash/blob/main/tokenizer.json) · [GLM-5.3 tokenizer.json](https://huggingface.co/zai-org/GLM-5.3/blob/main/tokenizer.json) · [config.json](https://huggingface.co/zai-org/GLM-4.7-Flash/blob/main/config.json) |
+| `zai-org/GLM-5.3-Flash` | Native FP8 (`quantization_config` e4m3, dynamic activations); model_type `glm5_next` (`Glm5NextForConditionalGeneration`) | 328,337,455,672 B (305.79 GiB); 321,323,031,390 parameters in the Hub summary (the summary omits the F32 block scales, as for GLM-5.3) | MIT | Related model, **not the 1-GPU proxy**: its weights exceed one H200's memory (section 3 CALC). Listed because the vLLM recipe and PR #62424 cover it alongside GLM-5.3 | REF | [HF: zai-org/GLM-5.3-Flash](https://huggingface.co/zai-org/GLM-5.3-Flash) · [Hub API](https://huggingface.co/api/models/zai-org/GLM-5.3-Flash?blobs=true) |
 | `Qwen/Qwen3.6-35B-A3B-FP8` | FP8 (some BF16 tensors) | 37,463,662,160 B (34.89 GiB); 35B total, 3B active | Apache-2.0 | Secondary proxy: second capacity curve and the weight-precision study | REF | [HF: Qwen/Qwen3.6-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen3.6-35B-A3B-FP8) |
 | `nvidia/Qwen3.6-35B-A3B-NVFP4` | NVFP4 for the linear operators of the MoE blocks; other tensors BF16 or FP8 (made with NVIDIA Model Optimizer, `--quantization modelopt`) | 23,424,338,320 B (21.82 GiB) | Apache-2.0 | NVFP4 arm of the weight-precision study | REF | [HF: nvidia/Qwen3.6-35B-A3B-NVFP4](https://huggingface.co/nvidia/Qwen3.6-35B-A3B-NVFP4) |
 | `Inferact/GLM-5.3-NVFP4` | NVFP4 (ModelOpt); base `zai-org/GLM-5.3-BF16` | 464,822,832,448 B (432.90 GiB) | "other" on the card (text not on the page) | GLM-5.3 NVFP4 checkpoint named for vLLM; GLM-scale precision work is parked | REF | [HF: Inferact/GLM-5.3-NVFP4](https://huggingface.co/Inferact/GLM-5.3-NVFP4) |
-| `nvidia/GLM-5.3-NVFP4` | NVFP4 (ModelOpt) | 464,143,549,144 B (432.27 GiB) | NVIDIA Open Model License | Alternative GLM-5.3 NVFP4 checkpoint | REF | [HF: nvidia/GLM-5.3-NVFP4](https://huggingface.co/nvidia/GLM-5.3-NVFP4) |
+| `nvidia/GLM-5.3-NVFP4` | NVFP4 (ModelOpt) | 464,143,549,144 B (432.27 GiB) | NVIDIA Open Model Agreement, with the GLM-5.3 licence as additional information (card front matter `license: other`) | Alternative GLM-5.3 NVFP4 checkpoint. **SGLang-only**: its model card lists SGLang as the only supported runtime engine (and as the acceleration engine), on NVIDIA Blackwell with a B300 test machine; it is not a vLLM checkpoint | REF | [HF: nvidia/GLM-5.3-NVFP4](https://huggingface.co/nvidia/GLM-5.3-NVFP4) |
 
 Notes:
 - GLM-4.7-Flash's own card gives the vLLM flags `--tool-call-parser glm47` and
@@ -153,28 +159,39 @@ the self-hosted cost per million SLO-compliant output tokens is compared. The an
 input/output mix as fields; the loader is WP-07); a test checks that each price in the file agrees
 with a row of this table. Until WP-07, `analysis/cost_per_goodput.py` still carries the older
 hosted-price constants of the previous model generation. Those are not FACTS numbers and must not be published. All prices are
-US dollars per million tokens, retrieved 2026-12-04.
+US dollars per million tokens, retrieved 2026-12-04. Quantisation and tier come from the
+OpenRouter endpoints listing (REF, [openrouter.ai/api/v1/models/z-ai/glm-5.3/endpoints](https://openrouter.ai/api/v1/models/z-ai/glm-5.3/endpoints))
+and are recorded in the row names: hosted rows are not all the same precision as the FP8 weights
+this study serves.
 
 | Item | Input | Output | Label | Source |
 |---|---|---|---|---|
 | Z.ai first-party list price, GLM-5.3 | $1.40 | $4.40 | REF | [artificialanalysis.ai/models/glm-5-3](https://artificialanalysis.ai/models/glm-5-3) |
-| OpenRouter listing, lowest output price, GLM-5.3 (Relace) | $0.0698 | $1.32 | REF | [openrouter.ai/z-ai/glm-5.3](https://openrouter.ai/z-ai/glm-5.3) |
-| OpenRouter listing, highest output price, GLM-5.3 (Baseten fp8) | $2.10 | $6.60 | REF | [openrouter.ai/z-ai/glm-5.3](https://openrouter.ai/z-ai/glm-5.3) |
+| OpenRouter listing, lowest output price, GLM-5.3 (Relace, fp4) | $0.0698 | $1.32 | REF | [openrouter.ai/z-ai/glm-5.3](https://openrouter.ai/z-ai/glm-5.3) |
+| OpenRouter listing, highest output price, GLM-5.3 (Baseten fast tier, fp8; the same $2.10 / $6.60 is listed for the Parasail fp4 and Fireworks fast tiers) | $2.10 | $6.60 | REF | [openrouter.ai/z-ai/glm-5.3](https://openrouter.ai/z-ai/glm-5.3) |
+| OpenRouter listing, Z.AI endpoint, GLM-5.3 (fp8) | $1.40 | $4.40 | REF | [openrouter.ai/.../endpoints](https://openrouter.ai/api/v1/models/z-ai/glm-5.3/endpoints) |
 | Z.ai first-party list price, GLM-5.2 (superseded) | $1.40 | $4.40 | REF | [artificialanalysis.ai/models/glm-5-2](https://artificialanalysis.ai/models/glm-5-2) |
 
 | Item | Value | Label | Arithmetic and source |
 |---|---|---|---|
-| Blended price at the reference mix, Z.ai list price | $2.40 per million blended tokens | CALC | (512 × 1.40 + 256 × 4.40) / 768, the 512-in / 256-out request of section 5.1; mix stored in `data/hosted_prices.json` |
-| Cache-read price, GLM-5.3 | about $0.27 per million | CALC | 1.40 × (1 − 0.81): Artificial Analysis states an 81% cache discount and no dollar figure; [artificialanalysis.ai/models/glm-5-3](https://artificialanalysis.ai/models/glm-5-3) |
+| Blended price at the reference mix, Z.ai list price | $2.40 per million TOTAL tokens (input plus output) | CALC | (512 × 1.40 + 256 × 4.40) / 768 = 2.40, the 512-in / 256-out request of section 5.1; mix stored in `data/hosted_prices.json` |
+| Hosted cost per million OUTPUT tokens at the reference mix, Z.ai list price | $7.20 per million output tokens | CALC | 2 × 1.40 + 4.40 = 7.20: every output token comes with 512 / 256 = 2 input tokens, so one million output tokens carry two million input tokens (equivalently 2.40 × 768 / 256 = 7.20). Valid only at this mix and with no cache hits |
+| Cache-read price, GLM-5.3, Z.AI endpoint on OpenRouter | $0.26 per million input tokens | REF | The endpoint's `input_cache_read` field; [openrouter.ai/.../endpoints](https://openrouter.ai/api/v1/models/z-ai/glm-5.3/endpoints). Other endpoints list other cache-read prices |
+| Cache-read price implied by Artificial Analysis | about $0.27 per million | CALC | 1.40 × (1 − 0.81) = 0.266: Artificial Analysis states an 81% cache discount and no dollar figure ([artificialanalysis.ai/models/glm-5-3](https://artificialanalysis.ai/models/glm-5-3)). It differs slightly from the cited $0.26 (0.266 against 0.26); the cited figure is the one to use |
+
+**Like with like.** The study's unit is cost per million **output** tokens (section 5). The $2.40
+blend is per million **total** tokens, so it must not be set against a self-hosted cost per million
+output tokens. The cost loader (WP-07) compares the self-hosted figure with the $7.20 row (or with
+a price recomputed the same way for another mix), never with $2.40.
 
 Notes:
 - The OpenRouter page lists many providers and variants; a provider can appear more than once, and
   the page says more prices exist than it lists. The low and high rows above are the extremes of the
   listing as fetched, not a market range.
 - Replaced figures: an earlier version of this file gave a "median" of $1.40 / $4.40 and OpenRouter
-  GLM-5.2 ranges (REF) of $0.77 to $3.00 input and $2.42 to $10.25 output. The $1.40 / $4.40 pair is
-  Z.ai's own list price (many providers charge the same), not a median, and the ranges do not
-  reproduce from today's listing, so they are dropped rather than carried forward.
+  GLM-5.2 (REF) input and output price ranges. The $1.40 / $4.40 pair is Z.ai's own list price (many
+  providers charge the same), not a median, and the ranges do not reproduce from today's listing,
+  so they are dropped rather than carried forward.
 - The mix is a token-share assumption (512 input, 256 output), not a measurement. The cache-hit
   share is taken as zero.
 
@@ -193,7 +210,7 @@ never quietly uses the larger one. Memory sizes are decimal GB as NVIDIA lists t
 | RTX PRO 6000 Blackwell Server Edition | 96 GB GDDR7 with ECC | 1,597 GB/s | 1 PFLOPS (sparse or dense not stated by the page) | 2 PFLOPS (sparse or dense not stated by the page) | none listed | REF | [nvidia.com/.../rtx-pro-6000-blackwell-server-edition](https://www.nvidia.com/en-us/data-center/rtx-pro-6000-blackwell-server-edition/) |
 | H100 SXM5 | 80 GB HBM3 | 3.35 TB/s | 1,979 / ~990 TFLOPS | 3,958 / ~1,979 TFLOPS | 900 GB/s | REF | [nvidia.com/.../h100](https://www.nvidia.com/en-us/data-center/h100/) |
 | H200 SXM | 141 GB HBM3e | 4.8 TB/s | 1,979 / ~990 TFLOPS | 3,958 / ~1,979 TFLOPS | 900 GB/s | REF | [nvidia.com/.../h200](https://www.nvidia.com/en-us/data-center/h200/) |
-| B200 (DGX B200, per GPU) | 180 GB HBM3e | 8 TB/s | n/a | 9 / ~4.5 PFLOPS | n/a | REF | [nvidia.com/.../dgx-b200](https://www.nvidia.com/en-us/data-center/dgx-b200/) |
+| B200 (DGX / HGX B200, per GPU) | 180 GB HBM3e | 8 TB/s | 4.5 / ~2.25 PFLOPS | 9 / ~4.5 PFLOPS | 1.8 TB/s per GPU (14.4 TB/s aggregate over 8 GPUs) | REF | [nvidia.com/.../dgx-b200](https://www.nvidia.com/en-us/data-center/dgx-b200/) · [nvidia.com/.../hgx](https://www.nvidia.com/en-us/data-center/hgx/) |
 
 B300 is listed by NVIDIA only for the 8-GPU system, so it gets its own table:
 
@@ -206,6 +223,12 @@ Notes:
   shown with sparsity and are one-half lower without); the page does not print the dense values.
 - H200 has the same compute silicon as H100; the gain is memory capacity (141 vs 80 GB) and
   bandwidth (4.8 vs 3.35 TB/s), which is what a memory-bound decode step feels.
+- The B200 per-GPU figures are the 8-GPU system figures divided by 8: the DGX B200 page lists
+  1,440 GB, 64 TB/s HBM3e bandwidth and 72 PFLOPS FP8 (sparse); the HGX B200 column lists 36 PFLOPS
+  FP16/BF16 and 14.4 TB/s total NVLink with 1.8 TB/s GPU-to-GPU, and its footnote says the Tensor
+  Core figures are sparse and dense is half. So FP16/BF16 is 36 / 8 = 4.5 PFLOPS sparse and about
+  2.25 dense per GPU, and 36 PFLOPS sparse is 18 PFLOPS dense on 8 GPUs. HGX and DGX B200 are
+  listed separately by NVIDIA; the pages are read together here and the basis is stated per figure.
 - B200 (DGX B200) additionally lists FP4 at 18 / ~9 PFLOPS per GPU (sparse / dense). Some
   stand-alone B200 SKUs are listed at up to 192 GB; we pin the DGX B200 figure (180 GB) and flag the
   variance. The HGX page lists 1.4 TB for the 8-GPU B200 system, which agrees with 8 × 180 GB.
@@ -239,6 +262,16 @@ live price.
 | 8 × H200 node rate (the GLM-5.3 anchor tier) | about $39.92 per hour | CALC | 8 × 4.99 |
 | 8 × B200 node rate | about $59.92 per hour | CALC | 8 × 7.49 |
 
+**Preemption.** Modal's pricing page says that Functions are subject to preemption by default and
+that "while interruptions are rare, they can happen"; non-preemptible execution is billed at 3× the
+list price (the page applies the multiplier to CPU and memory, and its plan table lists
+non-preemptible execution at 3× base prices); the GPU rates above are the page's standard rates
+for Functions (REF, [modal.com/pricing](https://modal.com/pricing), fetched 2026-12-04). A preemption in the
+middle of a paid run wastes the credit already spent and breaks a replicate (the replicate must be
+discarded and rerun, see the replication unit in `docs/research-plan.md`). The max-bill arithmetic
+in `make preflight` must therefore allow for at least one lost run per tier, and a preempted run
+keeps its manifest and raw records as a reported failure.
+
 The study's budget is at most $30 per Modal account per month, about $100 in total. The ledger
 (`docs/budget/ledger.csv`) records every real spend; these rates only price the plan.
 
@@ -252,24 +285,30 @@ the sums of the `.safetensors` files in each repository (decimal bytes); GiB = b
 | Quantity | Value | Label | Arithmetic and source |
 |---|---|---|---|
 | GLM-5.3 FP8 checkpoint, as shipped | 755,632,050,320 B = 703.74 GiB (~704 GiB) | REF | Sum of the safetensors files in [the file listing](https://huggingface.co/zai-org/GLM-5.3/tree/main) |
-| The same, from the tensor census | 755,433,728,000 B = 703.55 GiB | CALC | 751,226,191,872 × 1 + 2,103,729,152 × 2 + 19,456 × 4. Differs from the file sum by 0.03% (file headers) |
+| Shard headers and block scales, read from the 141 shard files | 59,044 F32 `*weight_scale_inv` tensors totalling 183,412,416 B; 14,909,904 B of shard headers (an 8-byte length plus the JSON header, 141 files) | REF | Read with HTTP Range requests on all 141 headers on 2026-12-04 (one example, [model-00041](https://huggingface.co/zai-org/GLM-5.3/blob/main/model-00041-of-00141.safetensors): 426 such tensors, 1,308,672 B, header 107,368 B). The Hub API listing is [here](https://huggingface.co/api/models/zai-org/GLM-5.3?blobs=true) |
+| The same, from the Hub's tensor census (elements) | 755,433,728,000 B = 703.55 GiB | CALC | 751,226,191,872 × 1 + 2,103,729,152 × 2 + 19,456 × 4. The Hub's F32 count (19,456) leaves out the block scales |
+| Reconciling the census with the file sum | 198,322,320 B (0.026% of the file sum), fully accounted for | CALC | 755,632,050,320 − 755,433,728,000 = 198,322,320 = 183,412,416 (F32 block scales) + 14,909,904 (shard headers). Cross-check: one 4-byte scale per 128 × 128 block is 751,226,191,872 / 4,096 = 183,404,832 B, within 0.004% of the measured scale bytes. The headers alone are about 0.002% |
 | GLM-5.3 NVFP4 checkpoint (`Inferact/GLM-5.3-NVFP4`) | 464,822,832,448 B = 432.90 GiB (~433 GiB); the `nvidia/` variant 432.27 GiB | REF | Sum of safetensors in [the file listing](https://huggingface.co/Inferact/GLM-5.3-NVFP4/tree/main) |
 | Naive 4-bit arithmetic | 376.7 GB = 350.8 GiB | CALC | 753,329,940,480 × 0.5 byte. Lower than the shipped 432.90 GiB because some tensors stay BF16 and the block scales are extra; the gap is not decomposed here |
-| GLM-5.3 BF16 | 1,506,659,880,960 B = 1.507 TB = 1,403.2 GiB (~1.5 TB) | CALC | 753,329,940,480 × 2 bytes |
-| GLM-4.7-Flash BF16 | 62.44 GB = 58.16 GiB | CALC | Equals 31,221,485,568 BF16 parameters × 2 bytes plus a few F32 scalars |
+| GLM-5.3 BF16 | 1,506,659,880,960 B = 1.507 TB = 1,403.2 GiB (~1.5 TB); weights only | CALC | 753,329,940,480 × 2 bytes. The engine-level statement is the vLLM recipe's: BF16 weights are served from `zai-org/GLM-5.3-BF16` and "need multi-node deployment" ([recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3)), which counts KV cache and activations that this weights-only arithmetic does not |
+| GLM-4.7-Flash BF16 | 62.44 GB = 58.15 GiB, which is approximately the 58.16 GiB file sum | CALC | 31,221,485,568 BF16 parameters × 2 bytes = 62,442,971,136 B = 58.15 GiB; the file sum 62,444,175,504 B = 58.16 GiB is larger by 1,204,368 B (file headers and a few F32 scalars) |
+| GLM-5.3-Flash FP8 weights against one H200 | 328,337,455,672 B (328.3 GB) against 141 GB; does not fit on one H200 | CALC | 328.34 / 141 = 2.33, so at least 3 H200s for weights alone; GLM-5.3-Flash is therefore not the 1-GPU proxy (sizes from the file listing, [HF: zai-org/GLM-5.3-Flash](https://huggingface.co/zai-org/GLM-5.3-Flash)) |
 
 Node fit, weights only (decimal GB; KV cache, activations and framework overhead are additional,
 and the real KV budget is a MEASURE):
 
 | Node | Aggregate VRAM | FP8 (755.6 GB) | BF16 (1,506.7 GB) | NVFP4 (464.8 GB) | Label |
 |---|---|---|---|---|---|
-| 8 × H100 | 640 GB (8 × 80) | does not fit (short by 115.6 GB) | does not fit | fits, 175.2 GB left; kernel support for NVFP4 on this part is not pinned here | CALC |
-| 8 × H200 | 1,128 GB (8 × 141) | fits, 372.4 GB left | does not fit (short by 378.7 GB) | fits, 663.2 GB left | CALC |
+| 8 × H100 | 640 GB (8 × 80) | does not fit (short by 115.6 GB) | does not fit | fits by memory, 175.2 GB left; not a supported path, since the recipe marks NVFP4 Blackwell-only | CALC |
+| 8 × H200 | 1,128 GB (8 × 141) | fits, 372.4 GB left | does not fit (short by 378.7 GB) | fits by memory, 663.2 GB left; Blackwell-only for the recipe's NVFP4 path, so not run on H200 | CALC |
 | 8 × B200 | 1,440 GB (8 × 180) | fits, 684.4 GB left | does not fit (short by 66.7 GB) | fits, 975.2 GB left | CALC |
-| 8 × B300 | 2.1 TB (NVIDIA system figure) | fits | fits, about 0.59 TB left before overheads | fits | CALC |
+| 8 × B300 | 2.1 TB (NVIDIA system figure) | fits | fits: 2.1 − 1.5067 = 0.59 TB left before overheads | fits | CALC |
 
-So BF16 GLM-5.3 fits only on an 8 × B300 system, not on H200 or B200 nodes. The anchor tier is
-8 × H200 with the native FP8 checkpoint.
+So BF16 GLM-5.3 fits by weights only on an 8 × B300 system, not on H200 or B200 nodes, and the
+vLLM recipe says BF16 needs multi-node deployment (see the BF16 row above). The NVFP4 column is
+arithmetic on memory: the recipe marks NVFP4 as Blackwell-only
+([recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3)), so "fits" on H100 or
+H200 is not a supported configuration. The anchor tier is 8 × H200 with the native FP8 checkpoint.
 
 Per-token KV cache for GLM-5.3 (bytes per token, per sequence; arithmetic on `config.json`):
 
@@ -297,22 +336,25 @@ GLM-5.3 recipe build), and never floats.
 
 | Component | Role in this study | Version | Label | Source |
 |---|---|---|---|---|
-| vLLM | Inference engine: PagedAttention, continuous batching, speculative decoding, OpenAI-compatible `vllm serve` | The GLM-5.3 recipe needs v0.29.0 or later, and a build containing vllm-project/vllm#62424. PyPI: 0.29.0 uploaded 2026-09-09; latest 0.34.0 uploaded 2026-11-16 | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) · [pypi.org/project/vllm](https://pypi.org/project/vllm/) |
+| vLLM | Inference engine: PagedAttention, continuous batching, speculative decoding, OpenAI-compatible `vllm serve` | **v0.34.0 or later (first release containing PR #62424).** The recipe requires a build containing native GLM5Next support, vllm-project/vllm#62424 (native GLM-5.3 chat rendering for the Rust frontend), and says its minimum version alone does not include it. The PR merged 2026-10-30 (merge commit d14f72c); v0.34.0 (PyPI upload 2026-11-16, the latest) contains it, v0.33.0 (2026-11-02) and earlier do not (`gh api repos/vllm-project/vllm/compare/<merge-sha>...<tag>`: for v0.34.0 the tag is ahead by 745 commits and behind by 0, so it contains the merge commit; for v0.33.0 the merge commit has 326 commits the tag lacks, so v0.33.0 does not contain it). Image digest pinned later (below) | REF | [github.com/vllm-project/vllm/pull/62424](https://github.com/vllm-project/vllm/pull/62424) · [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) · [pypi.org/project/vllm](https://pypi.org/project/vllm/) |
+| vLLM, earlier version history | The recipe's stated minimum is "vLLM >= 0.29.0" (PyPI upload 2026-09-09). That is the recipe's generic floor, not enough for `glm5_next`; kept here as history only | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) · [pypi.org/project/vllm](https://pypi.org/project/vllm/) |
 | vLLM image digest | One `vllm/vllm-openai@sha256:…` digest across L4, H200 and B200 | pending (pinned in WP-08 and WP-24) | MEASURE | Recorded in each run manifest next to the Modal image id |
 | Tokenizer mode | `--tokenizer-mode glm5_next` (older builds that do not know it fall back to `auto`) | as recipe | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) |
 | Rust frontend | `VLLM_USE_RUST_FRONTEND=1` selects native GLM5Next chat rendering; `0` uses the Hugging Face renderer | as recipe | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) |
 | GLM-5.3 serve flags | `--tensor-parallel-size 8 --tool-call-parser glm47 --reasoning-parser glm47 --enable-auto-tool-choice --kv-cache-dtype fp8_e4m3` (the recipe's 8 × B300 block; its H200 example uses `--kv-cache-dtype fp8`) | as recipe | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) |
 | GLM-5.3 MTP flags | `--speculative-config.method mtp --speculative-config.num_speculative_tokens 5` in the recipe's FP8 examples; optional, not part of the base block | as recipe | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) |
+| Recipe-reported MTP acceptance length | Mean acceptance length 2.77 on 8 × AMD MI325X (a ~500-token greedy generation, `vllm/vllm-openai-rocm:v0.29.0`, 5 tokens drafted per step) and 3.19 on 8 × AMD MI350X (a 512-token greedy generation, same image and settings). The recipe's own single-run, AMD-hardware numbers: not an NVIDIA H200 result, not a distribution over a workload, and not a value for this study | as recipe | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) |
 | GLM-4.7-Flash serve flags | `--tool-call-parser glm47 --reasoning-parser glm45`, MTP with `num_speculative_tokens 1` | as model card | REF | [HF: zai-org/GLM-4.7-Flash](https://huggingface.co/zai-org/GLM-4.7-Flash) |
-| NVFP4 on vLLM | `Inferact/GLM-5.3-NVFP4` is served with plain `vllm serve`; Qwen3.6 NVFP4 uses `--quantization modelopt` | as model cards | REF | [HF: Inferact/GLM-5.3-NVFP4](https://huggingface.co/Inferact/GLM-5.3-NVFP4) · [HF: nvidia/Qwen3.6-35B-A3B-NVFP4](https://huggingface.co/nvidia/Qwen3.6-35B-A3B-NVFP4) |
+| NVFP4 on vLLM | The recipe's NVFP4 command for `Inferact/GLM-5.3-NVFP4` is `vllm serve` with `--tokenizer-mode glm5_next --tensor-parallel-size 8 --enable-expert-parallel --reasoning-parser glm47 --tool-call-parser glm47 --enable-auto-tool-choice --kv-cache-dtype fp8_e4m3`, and the recipe marks the NVFP4 variant Blackwell-only (B200/B300). Only the MoE expert linears are NVFP4; shared experts, attention, embeddings and the early dense layers stay BF16. Qwen3.6 NVFP4 uses `--quantization modelopt` | as recipe and model card | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) · [HF: nvidia/Qwen3.6-35B-A3B-NVFP4](https://huggingface.co/nvidia/Qwen3.6-35B-A3B-NVFP4) |
+| NVFP4 on SGLang | The model card of `nvidia/GLM-5.3-NVFP4` lists SGLang as its only supported runtime engine, so that checkpoint is SGLang-only. This sources the ROADMAP's statement that NVIDIA's GLM-5.3 NVFP4 checkpoint is SGLang-only | as model card | REF | [HF: nvidia/GLM-5.3-NVFP4](https://huggingface.co/nvidia/GLM-5.3-NVFP4) |
 | — tensor parallel | `--tensor-parallel-size N` splits layers across GPUs in a node | n/a | REF | [docs.vllm.ai/.../parallelism_scaling](https://docs.vllm.ai/en/latest/serving/parallelism_scaling.html) |
 | — pipeline parallel | `--pipeline-parallel-size M` splits layers across nodes | n/a | REF | [docs.vllm.ai/.../parallelism_scaling](https://docs.vllm.ai/en/latest/serving/parallelism_scaling.html) |
 | GuideLLM | Independent load generation and SLO evaluation for the reproduction of a near-knee point: full TTFT, ITL and end-to-end distributions; profiles synchronous, concurrent, throughput, constant, poisson, sweep | PyPI latest 0.8.1 (2026-10-08); the version used is pinned in the lock file in WP-14 and recorded in the manifest | REF | [github.com/vllm-project/guidellm](https://github.com/vllm-project/guidellm) · [pypi.org/project/guidellm](https://pypi.org/project/guidellm/) |
-| KServe | Kubernetes model-serving: `LLMInferenceService` (v0.16+) with an OpenAI-compatible API; validated reference design, not the paid-run path | v0.19.0 (2026-06-14) | REF | [github.com/kserve/kserve/releases](https://github.com/kserve/kserve/releases) |
-| KEDA | Event-driven autoscaling: handles 0→1 activation while the HPA handles 1→N; the Prometheus scaler reads queue-depth and KV-pressure metrics. Reference design | keda.sh | REF | [keda.sh/.../scaling-deployments](https://keda.sh/docs/latest/concepts/scaling-deployments/) |
-| Kubernetes HPA | Native 1→N autoscaler on CPU, memory or custom metrics | k8s core | REF | [keda.sh/.../scaling-deployments](https://keda.sh/docs/latest/concepts/scaling-deployments/) |
-| Ray Serve | Alternative orchestration for multi-replica or disaggregated serving. Reference design | 2026 line | REF | [kubernetesguru.com/ai-ml-on-kubernetes-2026-stack-guide](https://kubernetesguru.com/ai-ml-on-kubernetes-2026-stack-guide/) |
-| llm-d | Distributed-inference layer (disaggregated prefill/decode, prefix-cache-aware routing) used with KServe and vLLM | 2026 | REF | [llm-d.ai/blog/production-grade-llm-inference-at-scale-kserve-llm-d-vllm](https://llm-d.ai/blog/production-grade-llm-inference-at-scale-kserve-llm-d-vllm) |
+| KServe | Kubernetes model-serving: `LLMInferenceService` (v0.16+) with an OpenAI-compatible API; validated reference design, not the paid-run path | latest stable v0.21.0 (2026-09-25); a v0.22.0-rc0 pre-release exists (2026-11-28) | REF | [github.com/kserve/kserve/releases](https://github.com/kserve/kserve/releases) |
+| KEDA | Event-driven autoscaling: monitors an event source and feeds Kubernetes and the HPA; can scale a deployment to zero and activate it when events arrive. Its Prometheus scaler scales on the result of a Prometheus query, which is the route to queue-depth and KV-pressure metrics. Reference design | v2.21.1 (2026-11-15) | REF | [keda.sh/.../scaling-deployments](https://keda.sh/docs/latest/concepts/scaling-deployments/) · [keda.sh/.../prometheus](https://keda.sh/docs/latest/scalers/prometheus/) · [github.com/kedacore/keda/releases](https://github.com/kedacore/keda/releases) |
+| Kubernetes HPA | Native 1→N autoscaler on CPU, memory or custom metrics | part of Kubernetes; the version follows the cluster | REF | [kubernetes.io/.../horizontal-pod-autoscale](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) |
+| Ray Serve | Ray Serve LLM: multi-node, multi-model serving with an OpenAI-compatible API, prefill-decode disaggregation and prefix-aware routing, with vLLM and SGLang backends. Reference design | Ray 2.60.1 (PyPI upload 2026-11-23) | REF | [docs.ray.io/.../serve/llm](https://docs.ray.io/en/latest/serve/llm/index.html) · [pypi.org/project/ray](https://pypi.org/project/ray/) |
+| llm-d | Distributed-inference layer (disaggregated prefill/decode, prefix-cache-aware routing) used with KServe and vLLM | v1.0.0 (2026-10-20) | REF | [github.com/llm-d/llm-d/releases](https://github.com/llm-d/llm-d/releases) · [llm-d.ai/blog/production-grade-llm-inference-at-scale-kserve-llm-d-vllm](https://llm-d.ai/blog/production-grade-llm-inference-at-scale-kserve-llm-d-vllm) (a vendor blog, secondary to the release page) |
 | Prometheus + Grafana | Metrics store and dashboards; vLLM exposes `/metrics` (`vllm:num_requests_waiting`, KV-cache usage) | n/a | REF | [docs.vllm.ai](https://docs.vllm.ai/en/latest/) |
 
 The gateway (FastAPI, with Envoy as a reference front) is project code, not a cited component. Paid
@@ -324,15 +366,21 @@ runs use a bounded Modal function with vLLM as a subprocess; they do not use an 
 
 The vocabulary every surface uses. TTFT, ITL, latency percentiles, goodput, success rate, the
 full-SLO ceiling and the best-cost point are **MEASURE** quantities: defined here, produced by the
-harness, never given a value in this file.
+harness, never given a value in this file. WP-04 implements these definitions; this file defines
+them, and the harness must agree with it.
 
 - **TTFT, three variants.** GLM-5.3 always thinks, so "first token" is ambiguous.
-  - *TTFT (first-token)*: request send to the first streamed token of any kind, reasoning or visible.
+  - *TTFT (first-token)*: request send to the first generated token of any kind, reasoning or
+    visible (the first streamed delta that carries a token).
   - *TTFT-reasoning*: request send to the first reasoning token (the `reasoning_content` delta).
-  - *TTFT-visible*: request send to the first visible answer token (the `content` delta). This is
-    the number a user feels as "did the answer start".
-  Which variant an SLO term binds to is stated in the SLO file and in each preregistration; until
-  then all three are reported.
+  - *TTFT-visible*: request send to the first visible answer token (the `content` delta). With
+    thinking always on, this includes the whole reasoning phase, so it is not the number a user
+    feels as "did it start".
+- **Which TTFT the SLO binds to.** The SLO term `ttft_p95_ms` (section 5.1, `loadtest/slo.yaml`)
+  binds to **TTFT (first-token)**. TTFT-reasoning and TTFT-visible are reported separately beside
+  it and are never silently substituted for it. A preregistration may bind a term to another
+  variant only by declaring it. A 2 s target bound to TTFT-visible would fail at every level, because
+  the reasoning phase alone can exceed it.
 - **Inter-chunk latency versus inter-token latency (ITL).** Inter-chunk latency is the gap between
   successive streamed chunks as the client receives them. Inter-token latency is the gap between
   successive output tokens. With speculative decoding (MTP) one chunk can carry several tokens, so
@@ -343,21 +391,42 @@ harness, never given a value in this file.
 - **Goodput.** Requests that complete *within the SLO*, as a fraction of requests offered. This is
   the metric the study argues for over raw throughput: a server can raise tokens per second while
   goodput falls, because the extra requests miss their deadline.
+- **A good request.** A request whose outcome is `ok` (the WP-04 outcome taxonomy) and that stayed
+  within both latency bounds. A request that produced no visible answer is not good, except for a
+  fixed-length workload (`ignore_eos`, flagged `expect_length_stop`), where `finish_reason=length`
+  at the requested token count is the intended outcome and visible content is not required.
 - **Success rate.** The fraction of offered requests that return a valid, complete response. The
-  429 rule:
-
-  A 429 response (shed or rate-limited) counts in the offered denominator as a failed request; success among admitted requests is reported alongside it.
-
-  A dropped, errored, truncated or timed-out request is a failure too. Shed, rate-limited, errored,
-  timed-out and truncated outcomes are counted separately so none hides in another.
+  429 rule: A 429 response (shed or rate-limited) counts in the offered denominator as a failed
+  request; success among admitted requests is reported alongside it. A dropped, errored, truncated
+  or timed-out request is a failure too. Shed, rate-limited, errored, timed-out and truncated
+  outcomes are counted separately so none hides in another.
+- **Percentile population (default).** Latency percentiles are computed over requests *sent inside
+  the measurement window* (warm-up and drain excluded; a request belongs to the window by its send
+  time, and one that finishes during the drain still counts) and *admitted*. Shed and rate-limited
+  (429) requests are excluded from the latency percentiles but counted in the outcome table and in
+  the offered denominator. Timeouts are **censored at the timeout value**: the timeout value is
+  imputed as their latency, so a percentile that falls in the censored tail is reported as a lower
+  bound, not as a measured latency. The client timeout must exceed every latency bound it
+  censors against; the starter client's 120 s default is above the 20 s bound, so the default is
+  usable, but a preregistration records the timeout it runs with. A preregistration may override
+  the population only by declaring the override in its "Percentile population" section.
 - **Full-SLO ceiling (contiguous).** The highest offered level at which every SLO term passes, where
   every lower level in the sweep also passes. A pass above a failing level does not count. Pass or
   fail is decided on unrounded values.
-- **Best-cost point.** A separate quantity: the offered level with the lowest cost per million
-  SLO-compliant output tokens. It need not equal the full-SLO ceiling. Reports name both. WP-04
-  implements these definitions; this file defines them.
+- **Best-cost point.** The lowest cost per million SLO-compliant output tokens among the measured
+  levels at which every SLO term passes. It is not required to be contiguous with the ceiling, so it
+  can sit above the first failing level, and it is reported separately from the contiguous full-SLO
+  ceiling; reports name both and say when they differ. It is undefined (no finite value) when no
+  level passes or when the good-token rate is zero. This is the definition WP-04 implements (step
+  10 of its brief, `best_cost_point`).
 - **Cost per million SLO-compliant output tokens.** Rate-times-hours cost of the run (CALC, from
-  section 2.1) divided by the SLO-compliant output tokens it produced (MEASURE).
+  section 2.1) divided by the SLO-compliant output tokens it produced (MEASURE), in millions.
+  *Primary metric:* the output tokens counted are **all generated output tokens, visible plus
+  reasoning, as reported by the engine's usage, of good requests**. *Secondary metric:* the same
+  cost divided by the **visible** tokens of good requests only. Both are reported, each labelled
+  with its token basis. This is a predeclared default; the choice is open as decision #61 (decision
+  pending) and is confirmed or changed before WP-04 implements it. Zero counted tokens gives no
+  finite cost, never a division by zero.
 
 ### 5.1 The SLO is a target, not a measurement
 
@@ -395,13 +464,17 @@ They are not claims about achieved performance.
 | REF | Yes | Cite the source URL next to it, for example the [GLM-5.3 model card](https://huggingface.co/zai-org/GLM-5.3), the NVIDIA datasheets and the Modal rates. Use the dense figure when the context is inference. |
 | MEASURE | Only with a run ID | Print `run-<id>` and render the value from the run manifest. With no run yet, print `pending` and the reproduce command. A MEASURE quantity is never shown as if it had a known value. |
 | CALC | Yes | Shown as arithmetic and labelled; weight sizing, KV bytes per token and rate-times-hours cost. |
-| MODEL | Yes, with its error | Simulator output is printed with its validation error, or marked `pending` until validation exists. It is never put in the same cell as a measurement. |
-| PROXY | Yes, as a proxy | Name the proxy model (GLM-4.7-Flash or Qwen3.6). Never presented as GLM-5.3; transfers to GLM-5.3 only at short contexts (2k tokens or fewer). |
+| MODEL | Yes, with its error | Simulator output is printed with the simulator version, the run IDs it was calibrated on and its validation error, or marked `pending` until validation exists. It is never put in the same cell as a measurement. |
+| PROXY | Only with a run ID, as a proxy | Print `run-<id>` (or `pending` and the reproduce command) and name the proxy model (GLM-4.7-Flash or Qwen3.6). A PROXY number is never printed without a run ID. Never presented as GLM-5.3; transfers to GLM-5.3 only at short contexts (2k tokens or fewer). |
 
 Further rules:
 - SLO targets (section 5.1) may be printed as targets, never phrased as an achieved result.
 - A cost comparison against a hosted API may combine the hosted price (REF) with the self-hosted
-  cost per million SLO-compliant output tokens only when the latter has a run ID.
+  cost per million SLO-compliant output tokens only when the latter has a run ID, and only like
+  with like: the hosted price per million output tokens at the stated mix (section 1.2, $7.20 at
+  the reference mix), never the blended price per million total tokens.
+- A cost per million SLO-compliant output tokens names its token basis (all generated tokens, or
+  visible tokens only; section 5).
 - The licence line printed on any surface is the one in section 1: an MIT-like licence with a
   security-review clause for very large model-as-a-service operators; it does not restrict
   publishing benchmarks.
@@ -414,17 +487,16 @@ These have no source that this file can cite yet. They carry no number here and 
 surface until a source or a run ID exists.
 
 - Per-GPU memory and memory bandwidth of the B300 (NVIDIA lists only the 8-GPU system total).
-- GLM-5.3's maximum output length as a model limit (the card gives only evaluation settings) and
-  its MTP acceptance length (GLM-5.2's "up to +20%" is a 5.2 REF and does not carry over).
+- GLM-5.3's maximum output length as a model limit (the card gives only evaluation settings), and
+  its MTP acceptance length on NVIDIA hardware or on this study's workload. The GLM-5.2 REF
+  "up to +20%" does not carry over, and the recipe's two AMD single-run figures in section 4 are
+  pinned only as that recipe's reports.
 - The vLLM engine-image digest and the GuideLLM version used (pinned in WP-08, WP-14 and WP-24).
 - Whether `glm45` and `glm47` reasoning parsers behave the same on GLM-4.7-Flash output, which
   decides how far its parser behaviour stands in for GLM-5.3 (checked in WP-17).
-- The ROADMAP's statement that NVIDIA's GLM-5.3 NVFP4 checkpoint is SGLang-only has no source in
-  this file; only the Inferact checkpoint is cited as the vLLM one.
 - The quality loss of any NVFP4 checkpoint against its parent (measured in WP-21 and WP-23c).
 - The engine-reported KV bytes per token, the indexer cache dtype and the MTP layer's cache
   (section 3, MEASURE `pending`).
-- GLM-4.7-Flash's context window (the card states only a default generation limit).
 - The Qwen3.6 linear-attention hybrid's per-token KV and prefix-cache behaviour.
 - Sparse or dense basis of the RTX PRO 6000 Tensor Core figures.
 
@@ -440,11 +512,17 @@ Model and licence:
 - GLM-5.3 tokenizer.json: https://huggingface.co/zai-org/GLM-5.3/blob/main/tokenizer.json
 - Artificial Analysis, GLM-5.3: https://artificialanalysis.ai/models/glm-5-3
 - OpenRouter, GLM-5.3 pricing: https://openrouter.ai/z-ai/glm-5.3
+- OpenRouter, GLM-5.3 endpoints (price, cache-read, quantisation): https://openrouter.ai/api/v1/models/z-ai/glm-5.3/endpoints
+- Hugging Face Hub API, GLM-5.3 (parameter summary, file sizes): https://huggingface.co/api/models/zai-org/GLM-5.3?blobs=true
+- GLM-5.3 shard model-00041 (example header read): https://huggingface.co/zai-org/GLM-5.3/blob/main/model-00041-of-00141.safetensors
 - Hugging Face model card, zai-org/GLM-5.2: https://huggingface.co/zai-org/GLM-5.2
 - Artificial Analysis, GLM-5.2: https://artificialanalysis.ai/models/glm-5-2
 - morphllm, GLM-5.2 overview: https://www.morphllm.com/glm-5-2
 - Hugging Face, zai-org/GLM-4.7-Flash: https://huggingface.co/zai-org/GLM-4.7-Flash
 - GLM-4.7-Flash tokenizer.json: https://huggingface.co/zai-org/GLM-4.7-Flash/blob/main/tokenizer.json
+- GLM-4.7-Flash config.json: https://huggingface.co/zai-org/GLM-4.7-Flash/blob/main/config.json
+- Hugging Face, zai-org/GLM-5.3-Flash: https://huggingface.co/zai-org/GLM-5.3-Flash
+- Hub API, GLM-5.3-Flash: https://huggingface.co/api/models/zai-org/GLM-5.3-Flash?blobs=true
 - Hugging Face, Qwen/Qwen3.6-35B-A3B-FP8: https://huggingface.co/Qwen/Qwen3.6-35B-A3B-FP8
 - Hugging Face, nvidia/Qwen3.6-35B-A3B-NVFP4: https://huggingface.co/nvidia/Qwen3.6-35B-A3B-NVFP4
 - Hugging Face, Inferact/GLM-5.3-NVFP4: https://huggingface.co/Inferact/GLM-5.3-NVFP4
@@ -464,6 +542,7 @@ Hardware and Modal:
 
 Serving stack:
 - vLLM recipe for GLM-5.3: https://recipes.vllm.ai/zai-org/GLM-5.3
+- vLLM PR #62424 (native GLM-5.3 chat rendering, Rust frontend): https://github.com/vllm-project/vllm/pull/62424
 - vLLM parallelism docs: https://docs.vllm.ai/en/latest/serving/parallelism_scaling.html
 - vLLM docs: https://docs.vllm.ai/en/latest/
 - vLLM on PyPI: https://pypi.org/project/vllm/
@@ -471,8 +550,13 @@ Serving stack:
 - GuideLLM on PyPI: https://pypi.org/project/guidellm/
 - KServe releases: https://github.com/kserve/kserve/releases
 - KEDA scaling concepts: https://keda.sh/docs/latest/concepts/scaling-deployments/
+- KEDA Prometheus scaler: https://keda.sh/docs/latest/scalers/prometheus/
+- KEDA releases: https://github.com/kedacore/keda/releases
+- Kubernetes HPA: https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/
+- Ray Serve LLM: https://docs.ray.io/en/latest/serve/llm/index.html
+- Ray on PyPI: https://pypi.org/project/ray/
+- llm-d releases: https://github.com/llm-d/llm-d/releases
 - llm-d + KServe + vLLM: https://llm-d.ai/blog/production-grade-llm-inference-at-scale-kserve-llm-d-vllm
-- 2026 Kubernetes AI stack guide: https://kubernetesguru.com/ai-ml-on-kubernetes-2026-stack-guide/
 
 *Every downstream surface is bound to this file. If a surface needs a number that is not here, add
 it here with a source first, or mark it MEASURE with a run ID or `pending` and ship the command.*

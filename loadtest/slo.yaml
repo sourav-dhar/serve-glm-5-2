@@ -11,7 +11,11 @@ request:
   output_tokens: 256
 
 targets:
-  # p95 time to first token. The number a user feels as "did it start."
+  # p95 time to first token, bound to the FIRST-TOKEN variant: request send to the
+  # first generated token of any kind, reasoning or visible (FACTS section 5). The
+  # reasoning and visible variants are reported separately and never silently
+  # substituted for it. GLM-5.3 always thinks, so the visible variant includes the
+  # whole reasoning phase and a 2 s target bound to it would fail at every level.
   ttft_p95_ms: 2000
   # p99 end-to-end latency, send to last token.
   e2e_p99_s: 20
