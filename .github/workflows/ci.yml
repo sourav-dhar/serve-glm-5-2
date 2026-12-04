@@ -91,7 +91,7 @@ jobs:
       - name: Tests with coverage
         run: >
           uv run --no-sync python -m pytest -q
-          --cov=gateway --cov=harness --cov=analysis
+          --cov=gateway --cov=harness --cov=analysis --cov=tools
           --cov-report=json --cov-report=xml
       - name: Per-package coverage floors
         run: uv run --no-sync python tools/coverage_ratchet.py
@@ -142,7 +142,7 @@ jobs:
       - name: Tests with coverage
         run: >
           uv run --no-sync python -m pytest -q
-          --cov=gateway --cov=harness --cov=analysis
+          --cov=gateway --cov=harness --cov=analysis --cov=tools
           --cov-report=json --cov-report=xml
       - name: Changed-line coverage
         run: uv run --no-sync diff-cover coverage.xml --compare-branch=origin/main --fail-under=90
@@ -175,8 +175,8 @@ jobs:
           "$RUNNER_TEMP/gitleaks/gitleaks" git
           --no-banner --redact --verbose --exit-code 1 .
 
-  # Runs the WP-01 guard test alone. The matching logic lives in tests/guard_names.py
-  # (moving to tools/guard_names.py); this job only invokes the test.
+  # Runs the WP-01 guard test alone. The matching logic lives in tools/guard_names.py;
+  # this job only invokes the test.
   scrub-guard:
     name: scrub-guard
     runs-on: ubuntu-latest

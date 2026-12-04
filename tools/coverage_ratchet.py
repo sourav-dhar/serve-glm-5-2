@@ -1,13 +1,13 @@
 """Per-package coverage floors.
 
 Reads a coverage JSON report (`coverage json`, default `coverage.json`), computes
-coverage per top-level package (gateway, harness, analysis) and compares it with
+coverage per top-level package (gateway, harness, analysis, tools) and compares it with
 `.coverage-floors.json`. A package below its floor fails. Floors only go up:
 `--update` raises each floor to the current value rounded down to 0.1 and never
 lowers one.
 
 Usage:
-    uv run python -m pytest -q --cov=gateway --cov=harness --cov=analysis --cov-report=json
+    uv run python -m pytest -q --cov=gateway --cov=harness --cov=analysis --cov=tools --cov-report=json
     uv run python tools/coverage_ratchet.py [--coverage PATH] [--floors PATH] [--update]
 """
 
@@ -24,7 +24,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FLOORS = ROOT / ".coverage-floors.json"
 DEFAULT_COVERAGE = ROOT / "coverage.json"
-PACKAGES = ("gateway", "harness", "analysis")
+PACKAGES = ("gateway", "harness", "analysis", "tools")
 TOLERANCE = 0.01  # percentage points; absorbs rounding in hand-edited or rounded floors
 
 Floors = dict[str, float]

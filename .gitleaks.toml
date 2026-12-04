@@ -9,7 +9,8 @@ useDefault = true
 
 [allowlist]
 description = "Demo API keys for the local mock stack and tests (not secrets)"
-regexTarget = "match"
+# Match the captured secret only, anchored to the whole value, so `sk-test-<real key>` is not allowed.
+regexTarget = "secret"
 regexes = [
-  '''sk-(local|test)\b''',
+  '''^sk-(local|test)$''',
 ]

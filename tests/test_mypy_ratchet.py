@@ -155,3 +155,12 @@ def test_main_update_force_accepts_a_raise(tmp_path: Path) -> None:
         ["--baseline", str(base), "--update", "--force"], run_mypy=_runner(OUTPUT), root=tmp_path
     )
     assert rc == 0 and mr.read_baseline(base) == mr.parse_mypy_output(OUTPUT)
+
+
+def test_error_lines_without_a_line_number_are_counted() -> None:
+    """Regression (code review): 'path.py: error: ...' lines were silently dropped."""
+    text = (
+        "tests/foo.py: error: Source file found twice under different module names\n"
+        "tests/foo.py:3: error: Incompatible types in assignment\n"
+    )
+    assert mr.parse_mypy_output(text) == {"tests/foo.py": 2}

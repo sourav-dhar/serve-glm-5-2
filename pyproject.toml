@@ -37,6 +37,7 @@ dev = [
   "diff-cover>=9.2,<10.0",
   "pytest-cov>=6.0,<8.0",
   "coverage[toml]>=7.6,<8.0",
+  "hypothesis>=6.100,<7.0",
   "types-PyYAML>=6.0,<7.0",
 ]
 

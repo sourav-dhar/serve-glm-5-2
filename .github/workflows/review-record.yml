@@ -33,13 +33,15 @@ jobs:
     name: review-record
     needs: label
     # Run even if labelling failed (for example a fork PR with a read-only token), so a
-    # skipped job can never satisfy the required check.
+    # skipped job can never satisfy the required check. The first step then fails closed:
+    # labels from a failed labeler are never trusted, and the stale event payload is no fallback.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       PR_BODY: ${{ github.event.pull_request.body }}
-      PR_LABELS: ${{ needs.label.outputs.all_labels || join(github.event.pull_request.labels.*.name, ',') }}
+      PR_LABELS: ${{ needs.label.outputs.all_labels }}
+      LABEL_RESULT: ${{ needs.label.result }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,5 +54,11 @@ jobs:
           cache-dependency-glob: uv.lock
       - name: Install
         run: uv sync --extra dev --extra gateway --extra harness
+      - name: Fail closed if labelling did not succeed
+        run: |
+          if [ "$LABEL_RESULT" != "success" ]; then
+            echo "The labeler job ended as '$LABEL_RESULT'; the PR's labels cannot be trusted, so this check fails." >&2
+            exit 1
+          fi
       - name: Check the Independent review section
         run: uv run --no-sync python tools/check_review_record.py

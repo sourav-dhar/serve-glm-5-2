@@ -27,9 +27,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASELINE = ROOT / ".mypy-baseline.json"
 
-# "path.py:12: error: ..." or "path.py:12:5: error: ..."; the path is the shortest prefix
+# "path.py:12: error: ...", "path.py:12:5: error: ..." or the line-less "path.py: error: ..."; the path is the shortest prefix
 # ending in .py/.pyi, so a later "x.py:9: error:" inside a message cannot confuse it.
-_ERROR = re.compile(r"^(?P<path>.+?\.pyi?):\d+(?::\d+)?: error:")
+_ERROR = re.compile(r"^(?P<path>.+?\.pyi?)(?::\d+(?::\d+)?)?: error:")
 
 Baseline = dict[str, int]
 RunMypy = Callable[[Path], tuple[str, int]]

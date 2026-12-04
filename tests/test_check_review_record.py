@@ -184,3 +184,15 @@ def test_attribution_footer_does_not_pad_a_placeholder_section() -> None:
 def test_attribution_footer_is_ignored_when_the_record_is_real() -> None:
     footer = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
     assert crr.check(body(f"{FILLED}\n\n{footer}"), MAJOR) == []
+
+
+def test_heading_inside_a_code_fence_is_not_a_section() -> None:
+    """Regression (code review): a fenced '# Independent review' line satisfied the check."""
+    fake = f"```\n# Independent review\n{FILLED}\n```"
+    real_but_empty = "## Independent review\n\n"
+    assert crr.check(f"## Intro\n\n{fake}\n\n{real_but_empty}", MAJOR)
+
+
+def test_a_real_section_after_a_fence_still_counts() -> None:
+    text = f"```\n# not a heading\n```\n\n## Independent review\n\n{FILLED}\n"
+    assert crr.check(text, MAJOR) == []

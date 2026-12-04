@@ -44,20 +44,39 @@ def _is_review_heading(title: str) -> bool:
     return " ".join(words.lower().split()) == HEADING_TEXT
 
 
+def _fenced_lines(lines: list[str]) -> list[bool]:
+    """True for every line inside (or opening/closing) a ``` or ~~~ code fence."""
+    flags: list[bool] = []
+    fence = ""
+    for line in lines:
+        stripped = line.lstrip()
+        marker = stripped[:3]
+        if not fence and marker in ("```", "~~~"):
+            fence = marker
+            flags.append(True)
+        elif fence and stripped.startswith(fence):
+            fence = ""
+            flags.append(True)
+        else:
+            flags.append(bool(fence))
+    return flags
+
+
 def sections(body: str) -> list[str]:
     """Text of every "Independent review" section, with HTML comments already removed."""
     lines = _COMMENT.sub("", body.replace("\r\n", "\n").replace("\r", "\n")).split("\n")
+    fenced = _fenced_lines(lines)
     found: list[str] = []
     i = 0
     while i < len(lines):
-        m = _HEADING.match(lines[i])
+        m = None if fenced[i] else _HEADING.match(lines[i])
         if not (m and _is_review_heading(m.group(2))):
             i += 1
             continue
         level = len(m.group(1))
         j = i + 1
         while j < len(lines):
-            nxt = _HEADING.match(lines[j])
+            nxt = None if fenced[j] else _HEADING.match(lines[j])
             if nxt and len(nxt.group(1)) <= level:
                 break
             j += 1
