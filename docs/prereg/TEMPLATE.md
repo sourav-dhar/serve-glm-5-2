@@ -67,7 +67,7 @@ State which requests enter each percentile before any data are seen.
 
 A replicate is a fresh engine process, restarted in-container. Repeats within one boot are not replicates.
 
-* Replicates per arm: three independent paired replicates for every reported cell, each a fresh engine process. A different count is not allowed without a recorded deviation: `<decision issue, for example #62 for one-replicate screens>`.
+* Replicates per arm: three independent paired replicates for every reported cell, each a fresh engine process. A different count is not allowed without a recorded deviation: `<decision issue, for example #62 for one-replicate screens, decided 2026-12-04>`.
 * Screening stage: `<which cells run with one replicate>`. A screen exists only to choose which levels to confirm, and a screen result is never reported as a finding.
 * Confirmation stage: `<which cells are confirmed, with three replicates each>`
 * Boot logging: cold start and first-request JIT recorded for every boot.
@@ -83,7 +83,7 @@ A replicate is a fresh engine process, restarted in-container. Repeats within on
 ## Primary and secondary outcomes
 
 * Primary outcome: `<cost per million SLO-compliant output tokens, or another single quantity>`, with its estimator and interval method `<method>`.
-* Tokens counted: `<reasoning and visible tokens, or visible only>` (decision #61); the other count is reported alongside.
+* Tokens counted: `<reasoning and visible tokens, or visible only>` (decided 2026-12-04, #61); the other count is reported alongside.
 * Secondary outcomes: `<accepted tokens per draft step, hit rate, admitted p99, 429 fraction, time to recover, peak memory, and so on>`
 * For burst studies, the four burst criteria and their bounds, set before the run: admitted p99 `<bound>`, 429 fraction `<bound>`, time to recover `<bound>`, and no 5xx responses. Not applicable to other studies.
 * Both operating points are named in every output: the highest contiguous full-SLO load and, separately, the best-cost point.
@@ -140,7 +140,7 @@ The preregistration is frozen before the first paid run of the study.
 
 * **Hash.** At freeze time the SHA-256 of the committed file's bytes at the freeze commit is computed. It is recorded in the run manifest and in the freeze commit message, and optionally in a sidecar file `docs/prereg/<id>.sha256`. **This file carries no hash field**: writing a hash into the file would change the file and so change the hash. The preflight check recomputes the SHA-256 of the file at the frozen commit and compares it with the manifest; it refuses a paid run whose manifest has no hash or whose hash does not match.
 * **Amendments.** After freezing, the body above is not edited. A change is made by appending a dated `Amendment` section at the end of this file in a new commit, stating what changed, why, and whether any data had been seen. The amended file's hash is the hash of the file at that commit, recorded the same way (manifest and commit message), and the manifest of every later run names which amendment, or the original freeze, it ran under. An amendment never overwrites a frozen section.
-* **Paid runs that are not studies.** The kill-path test, the rehearsal and anchor preparation have no hypothesis to preregister. For those, a **frozen run plan** replaces this file: the script, settings, stop conditions and cost cap, committed before the run at `docs/prereg/run-plans/<wp>.md`, frozen by the same rule (SHA-256 of the committed file at the freeze commit, kept outside the file), with the hash recorded in the run manifest in the same field as a preregistration hash. The wording of the paid-run gate is #60, decision pending.
+* **Paid runs that are not studies.** The kill-path test, the rehearsal and anchor preparation have no hypothesis to preregister. For those, a **frozen run plan** replaces this file: the script, settings, stop conditions and cost cap, committed before the run at `docs/prereg/run-plans/<wp>.md`, frozen by the same rule (SHA-256 of the committed file at the freeze commit, kept outside the file), with the hash recorded in the run manifest in the same field as a preregistration hash. The wording of the paid-run gate was decided 2026-12-04 (#60).
 
 ### Amendments
 

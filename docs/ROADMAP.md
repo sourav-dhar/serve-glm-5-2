@@ -297,11 +297,13 @@ See `docs/budget/ledger.csv` (created in WP-07). Total to date: $0.
     - image pinned as `vllm/vllm-openai@sha256:…` (one digest across L4, H200 and B200), with uv-locked dependencies;
     - the load client as a Modal CPU function in a recorded region;
     - a **kill-path test** on a CPU-only Modal function.
+    - the engine endpoint is protected by vLLM's own `--api-key`, supplied from a Modal Secret and never committed; clients send it as a bearer token (decided 2026-12-04, #51).
 - **WP-09 T1 rehearsal on 1×L4 (≈ $1–2, account A, needs your go).**
   - Full pipeline with a small FP8 model: staging, boot phases, valid decode, short sweep, Poisson, burst, stop conditions.
   - **Real SSE fixtures from both the Python and Rust frontends** (absorbs the frontend-comparison idea).
   - A real `/metrics` snapshot to fix metric names, including `gpu_cache_usage_perc` vs `kv_cache_usage_perc` across the dashboards, KEDA, alerts and docs.
   - Disconnect propagation checked on real vLLM.
+  - A request without the API key is rejected by the engine endpoint (#51).
   - Single-GPU memory-snapshot boot test.
 - **WP-10 Quality suite ($0).**
   - Procedurally generated, held-out, redistributable exact-answer tasks.
@@ -333,7 +335,7 @@ Every study runs on paired seeds in randomized order, with replicates as fresh e
 | WP-14 | **Proxy bring-up and capacity curve.** Sweep 1, 2, 4, 8 … to failure; Poisson ×3 around the knee at 1,000 requests; 3× burst plus recovery; **independent GuideLLM reproduction of a near-knee point**; a short secondary Qwen3.6 curve (the cross-model contrast). | ≈ $5.5 |
 | WP-15 | **MTP × offered rate (RQ-1).** Screen k ∈ {0,1,3,5}, 1 replicate, 3 Poisson rates × 300 requests, plus decode-heavy. Confirm {0, best k} × 3 replicates × 2 rates around the crossover with adaptive n. Measure acceptance per draft position and run the quality check. | ≈ $8.5 |
 | WP-16 | **Admission under bursts.** Direct vs gateway (gateway on a Modal CPU container), admission limit isolated, fixed vs SLO-aware admission. Engine `max_num_seqs` and `max_num_batched_tokens` fixed; rate limiter off. | ≈ $2 |
-| WP-17 | **GLM-specific issues.** The proxy has no `reasoning_effort`, so the proxy arm varies `enable_thinking` on or off against the 256-token budget (empty-visible-answer rate, token accounting) and `reasoning_effort` is measured on GLM-5.3 in the hosted calls of WP-24 (required for this arm) and the WP-25 probes (#64, decision pending). `glm47` tool-call parser reliability vs concurrency and MTP (vllm#49248, #49981), plus the `glm45` vs `glm47` reasoning-parser check. | ≈ $2 |
+| WP-17 | **GLM-specific issues.** The proxy has no `reasoning_effort`, so the proxy arm varies `enable_thinking` on or off against the 256-token budget (empty-visible-answer rate, token accounting) and `reasoning_effort` is measured on GLM-5.3 in the hosted calls of WP-24 (required for this arm) and the WP-25 probes (decided 2026-12-04, #64). `glm47` tool-call parser reliability vs concurrency and MTP (vllm#49248, #49981), plus the `glm45` vs `glm47` reasoning-parser check. | ≈ $2 |
 | WP-18 | **Prefill interference.** Chunked-prefill budget at fixed scheduler limits; short chats interleaved with 4k prompts on the same trace. | ≈ $2.5 |
 | WP-19 | **Prefix reuse.** Off/on × 0/50/90% shared prefix; warm state controlled via `/reset_prefix_cache`; hit-rate counters. | ≈ $2.5 |
 | WP-20 | **KV precision.** FP8 vs BF16 KV; backend recorded; retrieval accuracy by context length; capacity; peak HBM; max passing load. An unsupported pairing becomes a compatibility result. | ≈ $2.5 |
@@ -353,7 +355,7 @@ Every study runs on paired seeds in randomized order, with replicates as fresh e
   - CPU-only Volume-read benchmark.
   - Stage 704 GiB on a CPU container into a v2 Volume, then verify checksums.
   - Configuration dry-run.
-  - $1–3 of hosted GLM-5.3 API calls to capture `reasoning_content` and tool-call frames and a quality baseline. These are our own measurements (labelled MEASURE with a run ID, not provider REF), and they are **required** for the WP-17 `reasoning_effort` arm (decision #64); if they are skipped, that arm falls back to the WP-25 probes only.
+  - $1–3 of hosted GLM-5.3 API calls to capture `reasoning_content` and tool-call frames and a quality baseline. These are our own measurements (labelled MEASURE with a run ID, not provider REF), and they are **required** for the WP-17 `reasoning_effort` arm (decided 2026-12-04, #64); if they are skipped, that arm falls back to the WP-25 probes only.
   - A predeclared minute-by-minute script. Review: Opus.
 - **WP-25 Anchor session (≈ $17–20, needs your go).**
   - One `@app.function(gpu="H200:8", timeout=25*60)`.

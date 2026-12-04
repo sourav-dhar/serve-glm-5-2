@@ -435,8 +435,7 @@ them, and the harness must agree with it.
   *Primary metric:* the output tokens counted are **all generated output tokens, visible plus
   reasoning, as reported by the engine's usage, of good requests**. *Secondary metric:* the same
   cost divided by the **visible** tokens of good requests only. Both are reported, each labelled
-  with its token basis. This is a predeclared default; the choice is open as decision #61 (decision
-  pending) and is confirmed or changed before WP-04 implements it. Zero counted tokens gives no
+  with its token basis. This is a predeclared default; the choice is decided 2026-12-04 (#61). Zero counted tokens gives no
   finite cost, never a division by zero.
 
 ### 5.1 The SLO is a target, not a measurement
