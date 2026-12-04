@@ -320,7 +320,8 @@ def test_resolve_slo_compares_numerically_not_textually(tmp_path: Path) -> None:
     data = {"meta": {"slo": {**DEFAULT_TARGETS, "ttft_p95_ms": 2000, "e2e_p99_s": 20}}}
     slo, source = resolve_slo(data, SLO_FILE)  # ints in the report, floats in the file: equal
     assert slo.goodput_fraction == 0.95
-    assert "loadtest/slo.yaml" in source and "matches" in source
+    # SLO_FILE is a Path, so the separator in `source` is the platform's (backslash on Windows)
+    assert "slo.yaml" in source and "matches" in source
 
 
 def test_resolve_slo_refuses_a_report_slo_with_missing_keys() -> None:
