@@ -1,0 +1,81 @@
+# The gateway Deployment and Service. The gateway is stateless and light, so it
+# scales horizontally on ordinary CPU/latency signals, separately from the GPU
+# engines behind it. Secrets (API keys, upstream URLs) come from a Secret and a
+# ConfigMap, never inline.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: glm-serving
+  labels: { app: gateway }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: gateway }
+  template:
+    metadata:
+      labels: { app: gateway }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: gateway
+          image: ghcr.io/sourav-dhar/serve-glm-5-2-gateway:latest  # built from ./Dockerfile; image not published yet, pin by digest once a later WP publishes it
+          ports:
+            - { name: http, containerPort: 8080 }
+          envFrom:
+            - configMapRef: { name: gateway-config }
+            - secretRef: { name: gateway-secrets }
+          readinessProbe:
+            httpGet: { path: /ready, port: 8080 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 8080 }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: "500m", memory: 512Mi }
+            limits: { cpu: "2", memory: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: glm-serving
+  labels: { app: gateway }
+spec:
+  selector: { app: gateway }
+  ports:
+    - { name: http, port: 80, targetPort: 8080 }
+---
+# Non-secret configuration. Upstream pool URLs point at the engine Services above.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-config
+  namespace: glm-serving
+data:
+  GATEWAY_PRIMARY_POOL: "http://vllm-primary:8000"
+  GATEWAY_SECONDARY_POOL: ""
+  GATEWAY_MAX_INFLIGHT: "256"
+  GATEWAY_MAX_QUEUE: "64"
+  GATEWAY_RATE_PER_SEC: "20"
+  GATEWAY_RATE_BURST: "40"
+  GATEWAY_REQUEST_TIMEOUT: "120"
+  GATEWAY_MAX_RETRIES: "2"
+  PROMETHEUS_URL: "http://prometheus:9090"
+---
+# Secret shell only; fill the values with `kubectl create secret`, do not commit them.
+#   kubectl -n glm-serving create secret generic gateway-secrets \
+#     --from-literal=GATEWAY_API_KEYS='sk-team-a:team-a,sk-team-b:team-b'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gateway-secrets
+  namespace: glm-serving
+type: Opaque
+stringData:
+  GATEWAY_API_KEYS: ""          # set via kubectl, never in git
+  GATEWAY_HOSTED_FALLBACK_URL: ""
+  GATEWAY_HOSTED_FALLBACK_KEY: ""

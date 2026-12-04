@@ -1,0 +1,70 @@
+{
+  "__comment": "Grafana dashboard: vLLM engine internals. Reads vLLM's own /metrics (queue depth, KV-cache usage, running vs waiting, tokens/s). These are the signals KEDA scales on, so this dashboard is where you confirm the autoscaler is reacting to the right thing.",
+  "title": "GLM-5.2 Serving — vLLM Engine",
+  "uid": "glm-engine",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "pool",
+        "type": "query",
+        "datasource": "Prometheus",
+        "query": "label_values(vllm:num_requests_running, pool)",
+        "includeAll": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Requests running vs waiting",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "description": "Waiting is the KEDA scale signal. When waiting climbs and stays up, the engine is at its concurrency limit and a replica (or shedding) is needed.",
+      "targets": [
+        { "expr": "sum(vllm:num_requests_running{pool=~\"$pool\"})", "legendFormat": "running" },
+        { "expr": "sum(vllm:num_requests_waiting{pool=~\"$pool\"})", "legendFormat": "waiting" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "KV-cache usage (%)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "description": "Fraction of the paged-attention cache in use. Near 1.0 the engine cannot admit longer requests and TTFT climbs. KEDA also scales on this (threshold 0.85).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 0.85 }, { "color": "red", "value": 0.95 } ] }
+        }
+      },
+      "targets": [
+        { "expr": "max(vllm:gpu_cache_usage_perc{pool=~\"$pool\"})", "legendFormat": "KV usage" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Token throughput (prompt + generation)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        { "expr": "sum(rate(vllm:prompt_tokens_total{pool=~\"$pool\"}[1m]))", "legendFormat": "prompt tok/s" },
+        { "expr": "sum(rate(vllm:generation_tokens_total{pool=~\"$pool\"}[1m]))", "legendFormat": "generation tok/s" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Speculative decoding acceptance",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "description": "Accepted tokens per proposal from the MTP layer. Higher is more free tokens; use it to tune num_speculative_tokens (engine/engine_args.md).",
+      "targets": [
+        { "expr": "rate(vllm:spec_decode_num_accepted_tokens_total{pool=~\"$pool\"}[1m]) / clamp_min(rate(vllm:spec_decode_num_draft_tokens_total{pool=~\"$pool\"}[1m]), 1)", "legendFormat": "acceptance ratio" }
+      ]
+    }
+  ]
+}

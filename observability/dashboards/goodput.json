@@ -1,0 +1,90 @@
+{
+  "__comment": "Grafana dashboard: goodput vs throughput and SLO attainment, from gateway metrics. Import into Grafana and point it at the Prometheus that scrapes the gateway. Panels read the histograms defined in gateway/metrics.py.",
+  "title": "GLM-5.2 Serving — Goodput & SLO",
+  "uid": "glm-goodput",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "identity",
+        "type": "query",
+        "datasource": "Prometheus",
+        "query": "label_values(gateway_requests_total, identity)",
+        "includeAll": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Throughput vs goodput (requests/s)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "description": "Raw completed rate against the rate that met the SLO. When these separate, the service is doing work that does not count.",
+      "targets": [
+        { "expr": "sum(rate(gateway_requests_total{outcome=\"ok\"}[1m]))", "legendFormat": "throughput ok/s" },
+        { "expr": "sum(rate(gateway_e2e_seconds_bucket{le=\"20\"}[1m]))", "legendFormat": "within-latency-SLO/s" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "p95 TTFT vs SLO (2s)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "description": "p95 time to first token. The red line is the 2s SLO target from FACTS §5.1.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 2 } ] }
+        }
+      },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(gateway_ttft_seconds_bucket[1m])) by (le))", "legendFormat": "p95 TTFT" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "p99 end-to-end latency vs SLO (20s)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 20 } ] }
+        }
+      },
+      "targets": [
+        { "expr": "histogram_quantile(0.99, sum(rate(gateway_e2e_seconds_bucket[1m])) by (le))", "legendFormat": "p99 e2e" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Success, shed, and fallback rates",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "description": "Shedding is not failure: a clean 429 protects admitted requests. Watch that shed rises under load while errors stay flat.",
+      "targets": [
+        { "expr": "sum(rate(gateway_requests_total{outcome=\"ok\"}[1m]))", "legendFormat": "ok/s" },
+        { "expr": "sum(rate(gateway_requests_total{outcome=\"shed\"}[1m]))", "legendFormat": "shed/s" },
+        { "expr": "sum(rate(gateway_requests_total{outcome=\"rate_limited\"}[1m]))", "legendFormat": "rate-limited/s" },
+        { "expr": "sum(rate(gateway_requests_total{outcome=\"error\"}[1m]))", "legendFormat": "error/s" },
+        { "expr": "sum(rate(gateway_fallbacks_total[1m]))", "legendFormat": "fallbacks/s" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "In-flight and waiting (admission control)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+      "description": "In-flight is admitted work; waiting is the bounded queue. Waiting pinned at its cap with shedding rising is the service holding the line, not cascading.",
+      "targets": [
+        { "expr": "gateway_inflight_requests", "legendFormat": "in-flight" },
+        { "expr": "gateway_waiting_requests", "legendFormat": "waiting" }
+      ]
+    }
+  ]
+}

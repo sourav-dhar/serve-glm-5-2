@@ -1,0 +1,63 @@
+# Prometheus alerting rules for the serving stack.
+#
+# These fire on SLO attainment slipping, not on raw resource use. The point of the
+# whole project is goodput, so the alerts watch the things that predict a goodput
+# collapse: TTFT and latency crossing the SLO, success rate dropping, and the queue
+# pinned while shedding climbs. Thresholds come from FACTS §5.1.
+groups:
+  - name: glm-serving-slo
+    rules:
+      - alert: TTFTp95OverSLO
+        expr: histogram_quantile(0.95, sum(rate(gateway_ttft_seconds_bucket[5m])) by (le)) > 2
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 TTFT over the 2s SLO"
+          description: "Time to first token p95 has been above the 2s target for 5m. Check queue depth and KV pressure on the engine dashboard."
+
+      - alert: E2Ep99OverSLO
+        expr: histogram_quantile(0.99, sum(rate(gateway_e2e_seconds_bucket[5m])) by (le)) > 20
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "p99 end-to-end latency over the 20s SLO"
+          description: "Tail latency has crossed the SLO for 5m. If shedding is not also rising, admission control may be set too loose."
+
+      - alert: SuccessRateBelowSLO
+        expr: |
+          sum(rate(gateway_requests_total{outcome="ok"}[5m]))
+          /
+          clamp_min(sum(rate(gateway_requests_total{outcome=~"ok|error"}[5m])), 1)
+          < 0.99
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Success rate below 99%"
+          description: "Real errors (not clean 429 shedding) are above 1% of served requests. This is the cascade signal; check for a dying pool and whether fallback is engaging."
+
+      - alert: CascadeRisk
+        expr: |
+          gateway_waiting_requests >= 60
+          and
+          sum(rate(gateway_requests_total{outcome="shed"}[1m])) < 1
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Queue near cap but not shedding"
+          description: "The admission queue is nearly full yet almost nothing is being shed. This is how a cascade starts: work is piling up instead of being refused. Verify GATEWAY_MAX_INFLIGHT / MAX_QUEUE and that shedding is active."
+
+      - alert: EngineKVCacheSaturated
+        expr: max(vllm:gpu_cache_usage_perc) > 0.95
+        for: 3m
+        labels: { severity: warning }
+        annotations:
+          summary: "KV cache above 95%"
+          description: "The paged-attention cache is nearly full; the engine cannot admit longer requests and TTFT will climb. KEDA should be adding a replica, or the gateway should be shedding."
+
+      - alert: NoHealthyUpstream
+        expr: sum(rate(gateway_requests_total{outcome="error"}[1m])) > 0 and sum(rate(gateway_fallbacks_total[1m])) > 0
+        for: 3m
+        labels: { severity: critical }
+        annotations:
+          summary: "Errors with fallbacks firing"
+          description: "The gateway is failing over and still returning errors, which means more than one upstream is unhealthy. Follow docs/runbook.md, section 'a pool dies'."

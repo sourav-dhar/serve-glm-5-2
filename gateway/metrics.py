@@ -1,0 +1,72 @@
+"""Prometheus metrics for the gateway.
+
+These are the numbers the autoscaler and the load test read. The gateway records
+what it can see from the edge: time to first token, inter-token latency, end-to-end
+latency, in-flight count, and counters for shed (429), retries, and fallbacks. The
+engine exposes its own deeper metrics (queue depth, KV-cache usage) on vLLM's
+``/metrics``; the two are scraped together and joined on the dashboards.
+
+Histogram buckets are chosen around the SLO in FACTS §5.1 (p95 TTFT 2 s, p99 e2e
+20 s) so the percentile a panel reads off Prometheus lands on a real bucket edge
+rather than being interpolated across a coarse one.
+"""
+
+from __future__ import annotations
+
+from prometheus_client import Counter, Gauge, Histogram
+
+# Time to first token, seconds. Buckets cluster below and around the 2 s TTFT SLO.
+TTFT = Histogram(
+    "gateway_ttft_seconds",
+    "Time from request received to first token streamed to the client.",
+    labelnames=("identity", "model"),
+    buckets=(0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0),
+)
+
+# Inter-token latency, seconds. Sub-second buckets: decode should feel smooth.
+ITL = Histogram(
+    "gateway_itl_seconds",
+    "Gap between successive streamed tokens during decode.",
+    labelnames=("identity", "model"),
+    buckets=(0.005, 0.01, 0.02, 0.04, 0.06, 0.08, 0.1, 0.15, 0.25, 0.5),
+)
+
+# End-to-end latency, seconds. Buckets span up to and past the 20 s e2e SLO.
+E2E = Histogram(
+    "gateway_e2e_seconds",
+    "Time from request received to last token streamed.",
+    labelnames=("identity", "model"),
+    buckets=(0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 30.0, 60.0, 120.0),
+)
+
+REQUESTS = Counter(
+    "gateway_requests_total",
+    "Requests received, by outcome.",
+    labelnames=("identity", "outcome"),  # outcome: ok | shed | rate_limited | error | unauthorized
+)
+
+FALLBACKS = Counter(
+    "gateway_fallbacks_total",
+    "Times the gateway failed over from one upstream to the next.",
+    labelnames=("from_pool", "to_pool"),
+)
+
+RETRIES = Counter(
+    "gateway_retries_total",
+    "Upstream attempts retried before any byte was streamed.",
+    labelnames=("pool",),
+)
+
+INFLIGHT = Gauge(
+    "gateway_inflight_requests",
+    "Requests currently admitted and being served.",
+)
+
+WAITING = Gauge(
+    "gateway_waiting_requests",
+    "Requests waiting in the bounded admission queue for a slot.",
+)
+
+
+def record_outcome(identity: str, outcome: str) -> None:
+    REQUESTS.labels(identity=identity, outcome=outcome).inc()

@@ -1,0 +1,11 @@
+# Normalize line endings: LF everywhere, on every OS (the repo is edited on Mac and Windows).
+* text=auto eol=lf
+
+# Binary assets: never normalize or diff as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary

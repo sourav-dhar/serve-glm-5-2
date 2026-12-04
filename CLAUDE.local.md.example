@@ -1,0 +1,15 @@
+# CLAUDE.local.md.example
+
+Copy this file to `CLAUDE.local.md` (git-ignored) and fill it in on each machine you work from.
+
+## Private reference plan
+- Path to the private study-plan folder: `<path>` (exclude it locally with `echo '<folder>/' >> .git/info/exclude` on each machine; never list it in the tracked `.gitignore`, which is public).
+
+## Modal accounts (always pass MODAL_PROFILE explicitly)
+- Account A (proxy tiers T1/T2): profile `<name>`
+- Account B (GLM-5.3 anchor, T3): profile `<name>`
+- Hard Workspace budget set at /settings/usage: yes / no
+
+## Other accounts
+- Hugging Face user for the raw-artifact dataset: `<user>`
+- Kaggle authenticated: yes / no

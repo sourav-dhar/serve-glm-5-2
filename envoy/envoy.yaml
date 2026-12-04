@@ -1,0 +1,89 @@
+# Envoy front-proxy variant of the gateway.
+#
+# When you want auth, rate limiting, retries, and outlier-based fallback handled by a
+# battle-tested proxy rather than application code, Envoy does it in config. The
+# FastAPI gateway (gateway/) is easier to extend with request-aware logic (per-model
+# admission, token-bucket by identity, SSE-aware idempotency); Envoy is the choice
+# when you want those policies declarative and out of the request path's Python. The
+# trade-off is discussed in envoy/README.md. Streaming passes through unbuffered so
+# SSE reaches the client token by token.
+static_resources:
+  listeners:
+    - name: ingress
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 8080 }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: ingress_http
+                # Do not buffer the response: SSE must stream.
+                stream_idle_timeout: 0s
+                route_config:
+                  name: local_route
+                  virtual_hosts:
+                    - name: glm
+                      domains: ["*"]
+                      routes:
+                        - match: { prefix: "/v1/" }
+                          route:
+                            cluster: vllm_primary
+                            timeout: 0s                # streaming: no overall timeout
+                            # Bounded retries, only on a connection failure or a 5xx,
+                            # and only while no response has started (Envoy retries are
+                            # not applied once headers are sent, which matches the
+                            # no-mid-stream-replay rule in gateway/retries.py).
+                            retry_policy:
+                              retry_on: "connect-failure,refused-stream,unavailable,5xx"
+                              num_retries: 2
+                              per_try_timeout: 5s
+                http_filters:
+                  # Per-identity rate limiting via an external rate-limit service.
+                  - name: envoy.filters.http.ratelimit
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.ratelimit.v3.RateLimit
+                      domain: glm_gateway
+                      rate_limit_service:
+                        grpc_service:
+                          envoy_grpc: { cluster_name: ratelimit }
+                        transport_api_version: V3
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+    - name: vllm_primary
+      connect_timeout: 5s
+      type: STRICT_DNS
+      lb_policy: LEAST_REQUEST
+      load_assignment:
+        cluster_name: vllm_primary
+        endpoints:
+          - lb_endpoints:
+              - endpoint: { address: { socket_address: { address: vllm-primary, port_value: 8000 } } }
+      # Outlier detection is Envoy's fallback mechanism: eject a pool that returns
+      # consecutive 5xx or gateway failures so traffic shifts to the healthy ones.
+      outlier_detection:
+        consecutive_5xx: 5
+        consecutive_gateway_failure: 5
+        interval: 10s
+        base_ejection_time: 30s
+        max_ejection_percent: 50
+    - name: ratelimit
+      connect_timeout: 1s
+      type: STRICT_DNS
+      lb_policy: ROUND_ROBIN
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config: { http2_protocol_options: {} }
+      load_assignment:
+        cluster_name: ratelimit
+        endpoints:
+          - lb_endpoints:
+              - endpoint: { address: { socket_address: { address: ratelimit, port_value: 8081 } } }
+
+admin:
+  address:
+    socket_address: { address: 0.0.0.0, port_value: 9901 }

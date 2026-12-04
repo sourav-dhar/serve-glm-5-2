@@ -1,0 +1,30 @@
+# Prometheus scrape config for both tiers, as Prometheus Operator ServiceMonitors.
+# vLLM exposes queue depth and KV-cache usage on /metrics; the gateway exposes TTFT,
+# ITL, latency, and the shed/fallback counters. The dashboards join the two.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: vllm
+  namespace: glm-serving
+  labels: { release: prometheus }
+spec:
+  selector:
+    matchLabels: { app: vllm }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: gateway
+  namespace: glm-serving
+  labels: { release: prometheus }
+spec:
+  selector:
+    matchLabels: { app: gateway }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 10s

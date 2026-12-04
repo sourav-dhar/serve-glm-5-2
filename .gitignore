@@ -20,6 +20,9 @@ env/
 kubeconfig
 *.kubeconfig
 
+# uv resolves a lock on every `uv run`; dependencies are pinned and locked in WP-08.
+uv.lock
+
 # Load-test output (regenerate on each run; do not commit measured numbers)
 loadtest/report/*.json
 loadtest/report/*.jsonl
@@ -35,3 +38,6 @@ docs/figures/*.png
 .idea/
 .vscode/
 *.swp
+
+# Private, machine-local Claude instructions - never publish
+CLAUDE.local.md

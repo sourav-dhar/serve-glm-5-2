@@ -1,0 +1,42 @@
+# KEDA ScaledObject for the vLLM engine tier.
+#
+# The engine scales on the signal that actually predicts overload: the number of
+# requests waiting in vLLM's own queue, and KV-cache pressure. CPU is the wrong
+# signal for an LLM engine, because a GPU-bound engine can be at its concurrency
+# limit while its CPU sits idle. KEDA reads these from Prometheus, drives the HPA for
+# 1->N, and handles the 0->1 activation that a plain HPA cannot (FACTS §4).
+#
+# Engine replicas are whole 8-GPU nodes and slow to start, so the ceiling is small
+# and the gateway sheds within a replica before a new engine is worth adding.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: vllm-primary
+  namespace: glm-serving
+spec:
+  scaleTargetRef:
+    name: vllm-primary
+  minReplicaCount: 1        # keep one engine warm; set 0 for scale-to-zero idle pools
+  maxReplicaCount: 3
+  cooldownPeriod: 300       # do not scale a slow-starting engine down on a brief dip
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 600
+  triggers:
+    # Queue depth: requests waiting for a decode slot. The primary overload signal.
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.glm-serving.svc:9090
+        metricName: vllm_num_requests_waiting
+        query: sum(vllm:num_requests_waiting{pool="primary"})
+        threshold: "8"
+    # KV-cache pressure: fraction of the paged-attention cache in use. Near 1.0 the
+    # engine cannot admit longer requests and TTFT climbs.
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.glm-serving.svc:9090
+        metricName: vllm_kv_cache_usage
+        query: max(vllm:gpu_cache_usage_perc{pool="primary"})
+        threshold: "0.85"

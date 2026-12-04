@@ -47,22 +47,19 @@ print(f"good requests {good_fraction:.0%} | p99 {p99_total:.1f} s | passes {pass
 Expected output: `good requests 96% | p99 22.0 s | passes False`. Change the four slow requests from 22 s to 19 s and run it again. The level now passes all four checks.
 
 <details>
-<summary>Try a real HTTP stream from the upstream CPU mock</summary>
+<summary>Try a real HTTP stream from the local CPU mock</summary>
 
-With Git, Docker Compose and curl installed, run these commands in Bash, WSL or Git Bash. This checks out the reference demo in a separate directory. The mock emits synthetic tokens and needs no GPU or Modal account.
+With Docker Compose and curl installed, run these commands from the repository root in Bash, WSL or Git Bash. The mock emits synthetic tokens and needs no GPU or Modal account.
 
 ```bash
-git clone https://github.com/VizuaraAI/capstone-serve-glm-5-2.git glm-reference
-cd glm-reference
-git checkout --detach f90a208b1ee23ab1f0aea28ef6cff9cdab99e615
-docker compose up --build --detach --wait gateway
+docker compose up --build --wait gateway
 curl --no-buffer http://localhost:8080/v1/chat/completions \
   -H 'Authorization: Bearer sk-local' -H 'Content-Type: application/json' \
   -d '{"model":"mock-engine","messages":[{"role":"user","content":"Hello"}],"max_tokens":4,"stream":true}'
 docker compose down
 ```
 
-Look for four text deltas (`tok0` through `tok3`), a finish reason, and a final `[DONE]` event. The local demo key comes from the reference Compose file.
+Look for four text deltas (`tok0` through `tok3`), a finish reason, and a final `[DONE]` event. The local demo key comes from `docker-compose.yml`.
 
 </details>
 
@@ -105,6 +102,6 @@ For each comparison, pair seeds and prompts, randomize run order and record fail
 
 ## Starting point and reproducibility
 
-The initial code inspection used the MIT-licensed **Vizuara AI Labs** serving capstone. Its reference suite passed 16 CPU tests. Two additional CPU fixtures exposed a truncated stream counted as successful and a p99 failure admitted by the ceiling calculation. Those findings define the first implementation milestone. The capstone supplies the reference gateway and mock engine. This repository tracks the Modal work, measurement fixes and experiments as they land. [Upstream capstone and local demo](https://github.com/VizuaraAI/capstone-serve-glm-5-2) · [License](LICENSE)
+Derived from MIT-licensed starter code (see [LICENSE](LICENSE)). The starter's 16 CPU tests pass. Two additional CPU fixtures (added in WP-04) exposed a truncated stream counted as successful and a p99 failure admitted by the ceiling calculation. Those findings define the first implementation milestone. The starter supplies the reference gateway and mock engine. This repository tracks the Modal work, measurement fixes and experiments as they land.
 
 Each experiment PR should carry a command that reproduces the result, the Git and model revisions, the workload hash, and a link to checksummed raw records. A reader should be able to trace every published number back to a run and its bill.

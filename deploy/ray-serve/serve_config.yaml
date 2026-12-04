@@ -1,0 +1,38 @@
+# Ray Serve alternative to KServe: same vLLM engine, a different orchestrator.
+#
+# Ray Serve fits a team already on the Ray ecosystem, or one that wants a disaggregated
+# prefill/decode graph in the same framework (FACTS §4). This declares a two-deployment
+# graph: a light HTTP ingress that fans out to autoscaling vLLM replicas. The engine
+# args match serve_vllm.sh so the model behaves identically to the other paths.
+proxy_location: EveryNode
+http_options:
+  host: 0.0.0.0
+  port: 8000
+
+applications:
+  - name: glm-5-2
+    route_prefix: /
+    import_path: glm_serve:build_app
+    args:
+      model_id: zai-org/GLM-5.2
+      quantization: fp8
+      tensor_parallel_size: 8
+      max_model_len: 131072
+    deployments:
+      # The OpenAI-compatible ingress. Cheap, so it scales freely on request load.
+      - name: Ingress
+        num_replicas: 2
+        ray_actor_options:
+          num_cpus: 1
+      # The engine. Each replica is a full 8-GPU vLLM instance, so the ceiling is
+      # small and autoscaling reacts to the ongoing request count, not CPU.
+      - name: VLLMEngine
+        max_ongoing_requests: 256
+        autoscaling_config:
+          min_replicas: 1
+          max_replicas: 3
+          target_ongoing_requests: 128
+          upscale_delay_s: 30
+          downscale_delay_s: 300
+        ray_actor_options:
+          num_gpus: 8

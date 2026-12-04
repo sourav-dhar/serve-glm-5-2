@@ -6,7 +6,7 @@ At what offered load does multi-token prediction (MTP) stop improving the cost p
 
 ## Starting point
 
-The supplied folder is an unpacked MIT-licensed Vizuara AI Labs capstone. Its website identifies the upstream project. Keep the original copyright notice with reused material and describe the specific adaptation in each relevant PR. The portfolio contribution starts with the measurement contract, Modal deployment, controlled comparisons, and resulting engineering decisions. [Upstream project named in the snapshot](https://github.com/VizuaraAI/capstone-serve-glm-5-2)
+This repository is derived from MIT-licensed starter code (see [LICENSE](../LICENSE)). The original copyright notice stays in `LICENSE`, and each PR describes the specific adaptation it makes. The contribution of this project starts with the measurement contract, the Modal deployment, controlled comparisons, and the resulting engineering decisions. The table below summarizes what the starter code does today and what each part implies for the study.
 
 | Area | Existing behavior | Implication for this project |
 | --- | --- | --- |

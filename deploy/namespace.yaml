@@ -1,0 +1,25 @@
+# Isolated namespace and a resource quota, so a runaway deployment cannot exhaust
+# the whole cluster's GPUs. The quota is a guardrail, not a right-size: set the GPU
+# count to what you actually have, and the memory/CPU to headroom for the gateway
+# and the observability sidecars.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: glm-serving
+  labels:
+    app.kubernetes.io/part-of: serve-glm-5-2
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: glm-serving-quota
+  namespace: glm-serving
+spec:
+  hard:
+    # One 8-GPU node's worth of accelerators. Raise for multi-node (tensor +
+    # pipeline parallel across two nodes needs 16).
+    requests.nvidia.com/gpu: "8"
+    limits.nvidia.com/gpu: "8"
+    requests.cpu: "64"
+    requests.memory: 512Gi
+    pods: "50"

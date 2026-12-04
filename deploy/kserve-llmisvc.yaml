@@ -1,0 +1,57 @@
+# KServe LLMInferenceService for GLM-5.2.
+#
+# KServe v0.16+ has a first-class LLMInferenceService that wraps vLLM, exposes the
+# OpenAI-compatible API with token streaming, and handles autoscaling and canary
+# rollout. This is the managed path (FACTS §4). The raw Deployment in
+# vllm-deployment.yaml is the alternative for a cluster without KServe.
+#
+# The token is a Secret reference, never inline. Create it with:
+#   kubectl -n glm-serving create secret generic hf-token --from-literal=token=$HF_TOKEN
+apiVersion: serving.kserve.io/v1alpha1
+kind: LLMInferenceService
+metadata:
+  name: glm-5-2
+  namespace: glm-serving
+spec:
+  model:
+    uri: hf://zai-org/GLM-5.2
+    name: zai-org/GLM-5.2
+  # The engine and its parallelism. FP8 weights (~753 GB) fit an 8xH200 node with
+  # tensor parallelism 8 (FACTS §3); change the GPU count and dtype to match your
+  # node per engine/quantization_notes.md.
+  engine:
+    runtime: vllm
+    args:
+      - "--quantization=fp8"
+      - "--tensor-parallel-size=8"
+      - "--gpu-memory-utilization=0.90"
+      - "--max-model-len=131072"
+      - "--enable-chunked-prefill"
+      - "--speculative-config={\"method\":\"mtp\",\"num_speculative_tokens\":3}"
+    env:
+      - name: HF_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: hf-token
+            key: token
+    resources:
+      requests:
+        nvidia.com/gpu: "8"
+      limits:
+        nvidia.com/gpu: "8"
+  # Streaming is on by default for the OpenAI chat route.
+  router:
+    streaming: true
+  # Autoscaling on a real serving signal. Replicas here are whole 8-GPU engines, so
+  # keep the ceiling low and let the gateway shed within a replica before a new
+  # engine is needed. minReplicas 1 keeps one warm; scale-to-zero (minReplicas 0) is
+  # possible for idle pools but adds cold-start on the first request.
+  scaling:
+    minReplicas: 1
+    maxReplicas: 3
+    metric: vllm:num_requests_waiting
+    target: "8"
+  # Canary: send a slice of traffic to a new model or engine version before full
+  # promotion. Start at 0 and raise once the goodput curve on canary holds.
+  canary:
+    trafficPercent: 0

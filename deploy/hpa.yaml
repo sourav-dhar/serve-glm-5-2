@@ -1,0 +1,36 @@
+# HorizontalPodAutoscaler for the gateway tier.
+#
+# The gateway is stateless, so scaling it on CPU is fine and cheap. This is the 1->N
+# autoscaler for the light tier. The GPU engines are a different problem: an engine
+# replica is a whole 8-GPU node and takes minutes to become ready, so those scale on
+# a serving signal via KEDA (keda-scaledobject.yaml), not on CPU here.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: gateway
+  namespace: glm-serving
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: gateway
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      # React quickly to a burst: the gateway is cheap to add.
+      stabilizationWindowSeconds: 0
+      policies:
+        - { type: Percent, value: 100, periodSeconds: 15 }
+    scaleDown:
+      # Come down slowly so a brief lull does not thrash replicas.
+      stabilizationWindowSeconds: 300
+      policies:
+        - { type: Pods, value: 1, periodSeconds: 60 }
