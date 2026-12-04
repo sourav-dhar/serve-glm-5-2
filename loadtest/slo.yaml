@@ -11,15 +11,21 @@ request:
   output_tokens: 256
 
 targets:
-  # p95 time to first token. The number a user feels as "did it start."
+  # p95 time to first token, bound to the FIRST-TOKEN variant: request send to the
+  # first generated token of any kind, reasoning or visible (FACTS section 5). The
+  # reasoning and visible variants are reported separately and never silently
+  # substituted for it. GLM-5.3 always thinks, so the visible variant includes the
+  # whole reasoning phase and a 2 s target bound to it could fail even at low load.
   ttft_p95_ms: 2000
   # p99 end-to-end latency, send to last token.
   e2e_p99_s: 20
-  # Fraction of offered requests that return a valid response. A clean 429 shed is
-  # not counted as a failure here; a dropped or timed-out request is.
+  # Fraction of offered requests that return a valid response. A 429 response (shed
+  # or rate-limited) counts in the offered denominator as a failed request; success
+  # among admitted requests is reported alongside it. A dropped or timed-out
+  # request is a failure too.
   success_rate: 0.99
   # Goodput: fraction of offered requests that completed within the SLO bounds
-  # above. This is the metric the project argues for over raw throughput.
+  # above. The study reports this metric alongside raw throughput.
   goodput_fraction: 0.95
 
 # Notes read by humans, not by the parser:
@@ -29,7 +35,9 @@ notes:
     TTFT bound (ttft_p95_ms) and the latency bound (e2e_p99_s). The distributional
     p95/p99 targets double as the per-request bound; see harness/metrics.py.
   spike_behaviour: >
-    Under the 3x spike the service must queue and shed with clean 429s while keeping
-    goodput for admitted requests. Cascade failure, where every in-flight request
-    misses the SLO and success rate collapses, is the outcome this SLO exists to
-    prevent.
+    Under the 3x arrival-rate burst (FACTS section 5.2) the service must queue and shed
+    with clean 429s while keeping goodput for admitted requests. The starter spike
+    profile triples closed-loop concurrency instead; it stands in until WP-06 builds
+    the arrival-rate burst, and its results are not burst results. Cascade failure, where every
+    in-flight request misses the SLO and success rate collapses, is the outcome this
+    SLO exists to prevent.

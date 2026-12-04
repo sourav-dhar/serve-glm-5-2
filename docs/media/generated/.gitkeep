@@ -1,0 +1,4 @@
+Charts rendered from run manifests (by the WP-11 figure pipeline) are written here.
+Rendered PNGs are gitignored: regenerate them from the manifests with the command
+recorded beside each figure. Curated, hand-authored media lives one level up in
+docs/media/.

@@ -1,0 +1,43 @@
+{
+  "retrieved_at": "2026-12-04",
+  "mix": {
+    "input_share": 0.6666666666666666,
+    "output_share": 0.3333333333333333,
+    "basis": "Token shares of the study's reference request, 512 input tokens and 256 output tokens (loadtest/slo.yaml request block, FACTS section 5.1): 512/768 input, 256/768 output. A blended price is input_share * input price + output_share * output price, in US dollars per million TOTAL tokens (input plus output); it is not a price per million output tokens. The study's unit is cost per million output tokens, so the cost loader must convert (output-token-equivalent price = blended price * 768/256, FACTS section 1.2) before comparing. No cache hits are assumed."
+  },
+  "prices": [
+    {
+      "model": "GLM-5.3",
+      "provider": "Z.ai (first-party list price)",
+      "usd_per_million_input": 1.4,
+      "usd_per_million_output": 4.4,
+      "source": "https://artificialanalysis.ai/models/glm-5-3",
+      "retrieved_at": "2026-12-04"
+    },
+    {
+      "model": "GLM-5.3",
+      "provider": "OpenRouter listing, lowest output price (Relace, fp4)",
+      "usd_per_million_input": 0.0698,
+      "usd_per_million_output": 1.32,
+      "source": "https://openrouter.ai/z-ai/glm-5.3",
+      "retrieved_at": "2026-12-04"
+    },
+    {
+      "model": "GLM-5.3",
+      "provider": "OpenRouter listing, highest output price (Baseten fast tier, fp8; tied with the Parasail fp4 and Fireworks fast tiers)",
+      "usd_per_million_input": 2.1,
+      "usd_per_million_output": 6.6,
+      "source": "https://openrouter.ai/z-ai/glm-5.3",
+      "retrieved_at": "2026-12-04"
+    },
+    {
+      "model": "GLM-5.3",
+      "provider": "OpenRouter listing, Z.AI endpoint (fp8)",
+      "usd_per_million_input": 1.4,
+      "usd_per_million_output": 4.4,
+      "usd_per_million_cache_read": 0.26,
+      "source": "https://openrouter.ai/api/v1/models/z-ai/glm-5.3/endpoints",
+      "retrieved_at": "2026-12-04"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-"""Post-run analysis: read the harness report and render the graded artifacts.
+"""Post-run analysis: read the harness report and render the study's artifacts.
 
 Each module here reads ``loadtest/report/summary.json`` (produced by the harness) and
 turns it into one deliverable: the goodput-vs-throughput figure, the printed

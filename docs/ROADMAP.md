@@ -4,9 +4,9 @@ This is the single source of truth for the plan and progress. One work package (
 
 **Status values:** todo · in-progress · in-review · done · proxy-done · parked · blocked
 
-**Tiers** (the `tier:*` issue labels): **T0** no GPU (CPU only) · **T1** rehearsal on 1×L4 · **T2** proxy tier: 1×H200, 1×B200 and small multi-GPU (2×H200) · **T3** GLM-5.3 anchor on 8×H200.
+**Tiers** (`tier:*` labels) are defined once, in [the research plan](research-plan.md#tiers).
 
-**Next up:** WP-03. Then work through the phases in order. $0 WPs can run in parallel with paid ones.
+**Next up:** WP-04. Then work through the phases in order. $0 WPs can run in parallel with paid ones.
 
 ## Status
 
@@ -14,7 +14,7 @@ This is the single source of truth for the plan and progress. One work package (
 |---|---|---|---|---|---|---|
 | WP-01 | Provenance, scrub, governance files | A | $0 | done | #8 / PR #54 | `docs/sessions/2026-12-04-WP-01.md` |
 | WP-02 | CI and mechanical gates | A | $0 | done | #9 / PR #55 | `docs/sessions/2026-12-04-WP-02.md` |
-| WP-03 | Study design v2, FACTS and SPEC reconciliation | A | $0 | todo | #10 | |
+| WP-03 | Study design v2, FACTS and SPEC reconciliation | A | $0 | done | #10 / PR #59 | `docs/sessions/2026-12-04-WP-03.md` |
 | WP-04 | Streaming correctness and full-SLO accounting | A | $0 | todo | #11 | |
 | WP-05 | Workload builder | A | $0 | todo | #12 | |
 | WP-06 | Load generator, runner, manifests, stop conditions | A | $0 | todo | #13 | |
@@ -102,10 +102,10 @@ See `docs/budget/ledger.csv` (created in WP-07). Total to date: $0.
 - **GLM-5.3** (`zai-org/GLM-5.3`, natively FP8, 753B, `glm_moe_dsa`, ≈ 704 GiB of weights).
   - The licence is MIT-like with a security-review clause for very large model-as-a-service operators. It does not restrict publishing benchmarks.
   - Thinking is **always on**: only `reasoning_effort` low, high or max.
-  - The vLLM recipe needs `--tokenizer-mode glm5_next`, `VLLM_USE_RUST_FRONTEND=1` and a build containing PR #62424. Use ≥ v0.29 (FlashMLA OOM fix).
-  - NVFP4: the NVIDIA checkpoint is SGLang-only; vLLM uses `Inferact/GLM-5.3-NVFP4`.
+  - The vLLM recipe needs `--tokenizer-mode glm5_next`, `VLLM_USE_RUST_FRONTEND=1` and a build containing PR #62424. Use v0.34.0 or later (the first release containing PR #62424).
+  - NVFP4: the NVIDIA checkpoint is SGLang-only per its model card (FACTS §4); vLLM uses `Inferact/GLM-5.3-NVFP4`.
 - **Proxies.**
-  - `zai-org/GLM-4.7-Flash`: BF16 only (58 GiB), MIT, MTP. It has the **same tokenizer and `glm47` parsers as GLM-5.3** and fits on 1×H200. It is the **primary proxy**.
+  - `zai-org/GLM-4.7-Flash`: BF16 only (58 GiB), MIT, MTP. It has the **identical `tokenizer.json` and the same `glm47` tool-call parser as GLM-5.3** (its reasoning parser is `glm45`; see FACTS §1) and fits on 1×H200. It is the **primary proxy**.
   - `Qwen/Qwen3.6-35B-A3B-FP8` plus `nvidia/Qwen3.6-35B-A3B-NVFP4`: the NVFP4 is mixed precision with a BF16 parent. Use it **only** for the weight-precision study and a secondary capacity curve. Its linear-attention hybrid behaves differently for prefix caching and KV.
 - **Why H200 for the proxy.** It gives ≈ 2.2× more memory bandwidth per dollar than L40S, which is what decode needs. It is the same SKU and uses the same kernels as the anchor.
 - **Transfer domain.** At 512 + 256 tokens, GLM-5.3's top-2048 sparse attention covers every token. Short-workload results can plausibly transfer from the proxy. Long-prompt and long-context findings stay **proxy-only**.
@@ -125,6 +125,7 @@ See `docs/budget/ledger.csv` (created in WP-07). Total to date: $0.
 | 1 | T1 rehearsal $2 · capacity curve $5.5 · MTP × rate $8.5 · admission $2 · GLM-issue studies $2 · vLLM vs SGLang $3 · soak test on L4 $3 → **≈ $26** | Anchor prep $3 · GLM-5.3 anchor session $17–20 → **≈ $23** (+ reserve for one retry) |
 | 2 | Prefill $2.5 · prefix $2.5 · KV $2.5 · NVFP4 (Qwen) on 1×B200 $5 · MTP interaction cells $4 · own NVFP4 quantization of the GLM-family proxy plus AWQ arm $10 → **≈ $27** | TP vs EP on 2×H200 $5 · extra open-model families (2–3 capacity curves plus MTP screen) $15 → **≈ $20** (+ reserve) |
 
+- **Ordering note:** in month 2, WP-23c (own NVFP4) must precede WP-22, because WP-22 uses that NVFP4 artifact.
 - **Total ≈ $95–105 of the ≈ $120 available.** Estimates include CPU/RAM; the ledger tracks the real figure. If a month runs over, the overflow moves to month 3; nothing is dropped.
 - **Parked: only work that exists solely at GLM scale.** Each item has a command and a dollar estimate in `docs/parked.md`:
   - full-repetition GLM ablations;
@@ -224,7 +225,7 @@ See `docs/budget/ledger.csv` (created in WP-07). Total to date: $0.
   - Add `docs/prereg/TEMPLATE.md`. Each study's preregistration is frozen before its paid run.
   - **FACTS.md, section by section** (every row keeps its label and source):
     - **§0:** "MEASURE" means "carries a run ID". Add MODEL and PROXY.
-    - **§1/§1.1:** GLM-5.3 facts and licence. Keep the 5.2 rows, labelled.
+    - **§1:** GLM-5.3 facts and licence. Keep the 5.2 rows, labelled.
     - **§1.2:** hosted prices move to a data file read by the analysis (replacing `analysis/cost_per_goodput.py:37-38`). Persist the input/output mix.
     - **§2:** add L4, L40S, B300 and RTX PRO 6000. Keep the dense-vs-sparse caveat.
     - **§3 CALC:**
@@ -239,7 +240,7 @@ See `docs/budget/ledger.csv` (created in WP-07). Total to date: $0.
   - **SPEC.md.**
     - The Modal path becomes primary; K8s/KEDA/KServe/Ray become validated reference designs.
     - Fix "MIT weights".
-    - Results come from manifests (§2.6). Spike criteria as above (§2.7).
+    - Results come from manifests (SPEC §2, item 6). Spike criteria as above (SPEC §2, item 7).
     - Add new tree entries: `modal_app/`, `studies/`, `book/`, `docs/cookbook/`, `docs/wp/`, `docs/prereg/`, `docs/budget/`, `tests/fixtures/`.
     - Add a **book chapter → WP → evidence map**: the 24 SPEC chapters adapted, plus 4 study chapters (MTP crossover, ablations, cost accounting on Modal, proxy transfer).
     - Unify `docs/figures/` and `docs/media/`.
@@ -309,7 +310,7 @@ See `docs/budget/ledger.csv` (created in WP-07). Total to date: $0.
   - Paired sample-size calculation: ≈ 1,200 items for a 2-point loss, ≈ 250 for a 5-point loss.
 - **WP-11 Statistics and figures ($0).**
   - Paired bootstrap; block bootstrap for p99.
-  - **Adaptive stopping:** n ≥ 299 per cell, extended toward 1,000–2,000 until the p99 order-statistic CI clears the bound.
+  - **Adaptive stopping:** screening cells n ≥ 299; every confirmed cell near the boundary has a hard floor of 1,000 completed observations, extended adaptively toward 2,000 until the p99 order-statistic CI clears the bound.
   - Crossover estimation on offered rate, with a CI. Inconclusive marking.
   - One-command figures; a results renderer plus the docs-match test.
 - **WP-12 Mock engine v2 ($0).**
@@ -332,12 +333,12 @@ Every study runs on paired seeds in randomized order, with replicates as fresh e
 | WP-14 | **Proxy bring-up and capacity curve.** Sweep 1, 2, 4, 8 … to failure; Poisson ×3 around the knee at 1,000 requests; 3× burst plus recovery; **independent GuideLLM reproduction of a near-knee point**; a short secondary Qwen3.6 curve (the cross-model contrast). | ≈ $5.5 |
 | WP-15 | **MTP × offered rate (RQ-1).** Screen k ∈ {0,1,3,5}, 1 replicate, 3 Poisson rates × 300 requests, plus decode-heavy. Confirm {0, best k} × 3 replicates × 2 rates around the crossover with adaptive n. Measure acceptance per draft position and run the quality check. | ≈ $8.5 |
 | WP-16 | **Admission under bursts.** Direct vs gateway (gateway on a Modal CPU container), admission limit isolated, fixed vs SLO-aware admission. Engine `max_num_seqs` and `max_num_batched_tokens` fixed; rate limiter off. | ≈ $2 |
-| WP-17 | **GLM-specific issues.** `reasoning_effort` vs the 256-token budget (empty-visible-answer rate, token accounting). `glm47` tool-call parser reliability vs concurrency and MTP (vllm#49248, #49981). | ≈ $2 |
+| WP-17 | **GLM-specific issues.** The proxy has no `reasoning_effort`, so the proxy arm varies `enable_thinking` on or off against the 256-token budget (empty-visible-answer rate, token accounting) and `reasoning_effort` is measured on GLM-5.3 in the hosted calls of WP-24 (required for this arm) and the WP-25 probes (#64, decision pending). `glm47` tool-call parser reliability vs concurrency and MTP (vllm#49248, #49981), plus the `glm45` vs `glm47` reasoning-parser check. | ≈ $2 |
 | WP-18 | **Prefill interference.** Chunked-prefill budget at fixed scheduler limits; short chats interleaved with 4k prompts on the same trace. | ≈ $2.5 |
 | WP-19 | **Prefix reuse.** Off/on × 0/50/90% shared prefix; warm state controlled via `/reset_prefix_cache`; hit-rate counters. | ≈ $2.5 |
 | WP-20 | **KV precision.** FP8 vs BF16 KV; backend recorded; retrieval accuracy by context length; capacity; peak HBM; max passing load. An unsupported pairing becomes a compatibility result. | ≈ $2.5 |
 | WP-21 | **Weight precision on 1×B200.** Qwen3.6 FP8 vs NVFP4 at equal settings. Record the quantized modules and the BF16 parent. Paired quality suite of ≈ 1,200 items against a predeclared loss threshold. The GLM-scale version is parked. | ≈ $5 |
-| WP-22 | **RQ-2 interaction cells.** MTP off vs best k × {512, 4k prompts}, {0, 90% prefix with cache on}, and {FP8, NVFP4}, at the 2 rates around the knee. | ≈ $4 |
+| WP-22 | **RQ-2 interaction cells.** MTP off vs best k × {512, 4k prompts}, {0, 90% prefix with cache on}, and {BF16, NVFP4 (own, WP-23c)}, at the 2 rates around the knee, after WP-23c. | ≈ $4 |
 | WP-23 | **Serving simulator (MODEL), $0.** Calibrated on WP-14 and WP-15 counters; validated on held-out points. | $0 |
 | WP-23a | **vLLM vs SGLang** on the proxy at the same SLO, with real (not simulated) MTP acceptance. | ≈ $3 |
 | WP-23b | **Soak test** on 1×L4 with a small model, ~4 h: host RSS, p99 drift, leaks. | ≈ $3 |
@@ -352,7 +353,7 @@ Every study runs on paired seeds in randomized order, with replicates as fresh e
   - CPU-only Volume-read benchmark.
   - Stage 704 GiB on a CPU container into a v2 Volume, then verify checksums.
   - Configuration dry-run.
-  - Optionally, $1–3 of hosted GLM-5.3 API calls to capture `reasoning_content` and tool-call frames and a quality baseline (labelled as provider REF).
+  - $1–3 of hosted GLM-5.3 API calls to capture `reasoning_content` and tool-call frames and a quality baseline. These are our own measurements (labelled MEASURE with a run ID, not provider REF), and they are **required** for the WP-17 `reasoning_effort` arm (decision #64); if they are skipped, that arm falls back to the WP-25 probes only.
   - A predeclared minute-by-minute script. Review: Opus.
 - **WP-25 Anchor session (≈ $17–20, needs your go).**
   - One `@app.function(gpu="H200:8", timeout=25*60)`.
@@ -391,7 +392,7 @@ Every study runs on paired seeds in randomized order, with replicates as fresh e
 | Stage 3 gateway treatment (same trace, queue time, stream integrity, disconnect propagation, burst recovery, batching independent) | 13, 16 | Done on proxy. GLM parked |
 | Measurement contract (workload, protocol and TTFT variants, SLO and 429s, cost, arrivals, prereg, n ≥ 1,000 tail, manifests, redistributable prompts, retained failures) | 03–07, 10, 11 | Done |
 | Six ablations, each with a quality check | 14–22 | Proxy: done. GLM-scale: parked |
-| BF16 reference; AWQ/GPTQ; custom quantizer | 03 (CALC: 8×B300), 20 (proxy BF16 KV), 21 (BF16 parent), 23c (own NVFP4 + AWQ on proxy) | Done on proxy. GLM BF16 parked |
+| BF16 reference; AWQ/GPTQ; custom quantizer | 03 (CALC: 8×B300), 20 (proxy BF16 KV only), 23c (BF16 parent control, own NVFP4 + AWQ on proxy) | Done on proxy. GLM BF16 parked |
 | Extras (TP vs EP, vLLM vs SGLang, soak, extra open models) | 23a–23e | Done at small scale |
 | GitHub delivery (6 parent issues, drafts, evidence, review records, shutdown proof, choice → experiment table) | 01, 02, 08, 32 | Done |
 | Starter defects (launcher, ceiling vs cost, Ray, Prometheus rules, metric names, httpx pools, mock labelling) | 04, 08, 09, 13 | Done |

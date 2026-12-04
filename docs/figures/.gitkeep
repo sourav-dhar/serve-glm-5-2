@@ -1,4 +1,0 @@
-The hand-drawn figure set lives here, shared with the slide deck and the
-companion book. Figures are authored inline in the docs/ and article markdown
-as [[fig: <scene> || <caption>]] and rendered by the project figure pipeline.
-Rendered PNGs are gitignored; the scenes in the markdown are the source of truth.

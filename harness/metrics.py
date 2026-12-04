@@ -10,9 +10,14 @@ The goodput rule, stated once:
     A request is *good* when it succeeded (a valid response, not a 5xx or a timeout)
     and its TTFT stayed under the SLO's TTFT bound and its end-to-end latency stayed
     under the SLO's latency bound. Goodput is the count of good requests over the
-    count offered. A request the service cleanly shed with a 429 is *not* good, but
-    it is also not a failure of the service; success rate and goodput are reported
-    side by side so shedding is visible as shedding, not as a crash.
+    count offered. A 429 response (shed or rate-limited) counts in the offered
+    denominator as a failed request; success among admitted requests is reported
+    alongside it. Success rate and goodput are reported side by side so shedding is
+    visible as shedding, not as a crash.
+
+    Status: `summarize` reports `success_rate` (completed over offered, so a 429 already
+    counts against it) and the raw `shed` count. The admitted-only success figure
+    named above is added in WP-04.
 """
 
 from __future__ import annotations
