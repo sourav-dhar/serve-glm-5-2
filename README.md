@@ -105,3 +105,5 @@ For each comparison, pair seeds and prompts, randomize run order and record fail
 Derived from MIT-licensed starter code (see [LICENSE](LICENSE)). The starter's 16 CPU tests pass. Two CPU fixtures, to be added in WP-04, reproduce a truncated stream counted as successful and a p99 failure admitted by the ceiling calculation. Those findings define the first implementation milestone. The starter supplies the reference gateway and mock engine. This repository tracks the Modal work, measurement fixes and experiments as they land.
 
 Each experiment PR should carry a command that reproduces the result, the Git and model revisions, the workload hash, and a link to checksummed raw records. A reader should be able to trace every published number back to a run and its bill.
+
+<!-- gate proof -->

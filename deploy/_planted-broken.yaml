@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: planted
+spec:
+  replicaz: 1
+  selector:
+    matchLabels: { app: planted }
+  template:
+    metadata:
+      labels: { app: planted }
+    spec:
+      containers:
+        - name: planted
+          image: example.invalid/planted:1
