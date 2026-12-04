@@ -70,11 +70,11 @@ Every action is pinned by full commit SHA with the release tag in a trailing com
 - The dummy test key `TARGET_API_KEY: sk-local` is set in workflow `env`. No repo secret is used.
 - Concurrency groups cancel superseded runs on the same ref; every job has a `timeout-minutes`.
 
-## Branch protection (applied only after the owner approves)
+## Branch protection (applied 2026-12-04 with the owner's approval)
 
-**NOT YET APPLIED.** This is the proposed payload. It is outward-facing, so it is applied only after the owner says yes. Once applied, record the date and the exact JSON used here.
+**APPLIED on 2026-12-04**, after the owner approved the settings (including `enforce_admins: true`), before PR #55 merged. The JSON below is exactly what was sent; the API confirmed 12 required contexts, `strict`, admins enforced, linear history, no force pushes and no deletions. To change a setting, edit this section in the same PR that changes the repository.
 
-Proposed settings for `main`: a PR is required (no direct pushes) but no approving review is, because the repo is solo; the twelve required checks below must pass and the branch must be up to date; linear history; no force pushes or deletions. `link-check` and `pytest-py310` are not required; add `link-check` after it has been stable for a week. `enforce_admins` is true (owner decision, 2026-12-04): the rules bind the owner and any agent using the owner's token, so they hold by mechanism and not by convention. There is no lock-out risk, because no approving review is required and an admin can still edit or remove protection deliberately.
+Settings for `main`: a PR is required (no direct pushes) but no approving review is, because the repo is solo; the twelve required checks below must pass and the branch must be up to date; linear history; no force pushes or deletions. `link-check` and `pytest-py310` are not required; add `link-check` after it has been stable for a week. `enforce_admins` is true (owner decision, 2026-12-04): the rules bind the owner and any agent using the owner's token, so they hold by mechanism and not by convention. There is no lock-out risk, because no approving review is required and an admin can still edit or remove protection deliberately.
 
 ```bash
 gh api -X PUT repos/sourav-dhar/serve-glm-5-2/branches/main/protection --input - <<'JSON'
@@ -112,7 +112,7 @@ JSON
 
 Caveat: `diff-cover` runs on pull requests only. A required check that is skipped counts as passing, which is correct for a push to `main`, where the diff against `main` is empty.
 
-Repository settings for squash-merge only, also to be applied only after approval:
+Repository settings for squash-merge only (applied 2026-12-04; confirmed by the API: squash on, merge commits and rebase off, branches deleted after merge):
 
 ```bash
 gh api -X PATCH repos/sourav-dhar/serve-glm-5-2 \

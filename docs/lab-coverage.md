@@ -193,12 +193,12 @@ At the end of every WP session, in the same PR: set the status of each row the W
 
 | ID | Requirement | WP(s) | End state | Status |
 |---|---|---|---|---|
-| L-96 | Open one issue per engineering decision and tie each branch and PR to its issue. | 01, 02 | Done | in-progress |
+| L-96 | Open one issue per engineering decision and tie each branch and PR to its issue. | 01, 02 | Done | done |
 | L-97 | The six planned issues exist with the planned titles (see rows below); labels, milestones and WP sub-issues are created by WP-01. | 01 | Done | done |
-| L-98 | Each PR includes a reproduction command, expected behavior, actual evidence and limitations. | 02 | Done | todo |
-| L-99 | Squash-merge focused changes after applicable checks pass. | 02 | Done | todo |
+| L-98 | Each PR includes a reproduction command, expected behavior, actual evidence and limitations. | 02 | Done | done |
+| L-99 | Squash-merge focused changes after applicable checks pass. | 02 | Done | done |
 | L-100 | Use draft PRs for incomplete experiments. | 02 | Done | todo |
-| L-101 | When working solo, record self-review and test evidence, and preserve the record of the actual reviewer. | 02 | Done | todo |
+| L-101 | When working solo, record self-review and test evidence, and preserve the record of the actual reviewer. | 02 | Done | done |
 
 ### GitHub delivery: issue acceptance evidence
 
@@ -244,9 +244,9 @@ Source: the findings in the 'Starting point' table of `docs/research-plan.md`, s
 | D-15 | Hosted-price inputs are hard-coded (analysis/cost_per_goodput.py:37-38) and the input/output mix is not persisted. | 03, 07 | todo |
 | D-16 | 429 handling wording in loadtest/slo.yaml and the harness/metrics.py docstring does not match the 429-in-denominator rule. | 03, 04 | todo |
 | D-17 | Ray Serve config references a glm_serve:build_app entry point that is absent from the snapshot (deploy/ray-serve/serve_config.yaml). | 13 | todo |
-| D-18 | Kubernetes, KEDA/HPA, KServe, Ray and Envoy manifests are not validated, so they remain reference designs only. | 02, 13, 27 | todo |
+| D-18 | Kubernetes, KEDA/HPA, KServe, Ray and Envoy manifests are not validated, so they remain reference designs only. | 02, 13, 27 | in-progress |
 | D-19 | Prometheus scrape configuration has no rule_files declaration, so alert rules are never loaded. | 13 | todo |
-| D-20 | No verified real scrape and alert evaluation (promtool tests, compose test) backs the dashboards and alerts. | 02, 13 | todo |
+| D-20 | No verified real scrape and alert evaluation (promtool tests, compose test) backs the dashboards and alerts. | 02, 13 | in-progress |
 | D-21 | Metric names are unverified against a real vLLM /metrics snapshot (gpu_cache_usage_perc vs kv_cache_usage_perc across dashboards, KEDA, alerts and docs). | 09 | todo |
 | D-22 | Mock-engine results are not labelled as protocol checks, so they could be read as performance evidence. | 03, 12 | todo |
 | D-23 | Docs, website and portfolio claims are not linked to a raw experiment and commit. | 03, 26, 29 | todo |
@@ -289,7 +289,7 @@ Decision issues are tracked on GitHub: gap 1 idle scale-down `#50`, gap 2 endpoi
 
 | Part | Rows | todo | in-progress | done | proxy-done | parked | blocked |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| L (private plan) | 112 | 110 | 1 | 1 | 0 | 0 | 0 |
-| D (starter defects) | 28 | 28 | 0 | 0 | 0 | 0 | 0 |
+| L (private plan) | 112 | 107 | 0 | 5 | 0 | 0 | 0 |
+| D (starter defects) | 28 | 26 | 2 | 0 | 0 | 0 | 0 |
 | X (beyond plan) | 5 | 5 | 0 | 0 | 0 | 0 | 0 |
-| Total | 145 | 143 | 1 | 1 | 0 | 0 | 0 |
+| Total | 145 | 138 | 2 | 5 | 0 | 0 | 0 |
