@@ -9,6 +9,7 @@ against the success rate; unauthorized and rate_limited do not) is still tested.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -23,9 +24,8 @@ ALERTS = ROOT / "observability" / "alerts.yaml"
 RULE_TESTS = ROOT / "observability" / "tests" / "alerts_test.yaml"
 
 NUMERATOR = 'sum(rate(gateway_requests_total{outcome="ok"}[5m]))'
-DENOMINATOR = (
-    'clamp_min(sum(rate(gateway_requests_total{outcome!~"unauthorized|rate_limited"}[5m])), 1)'
-)
+DENOMINATOR = 'sum(rate(gateway_requests_total{outcome!~"unauthorized|rate_limited"}[5m]))'
+MIN_VOLUME = 0.1  # requests per second below which the ratio is not judged
 ALERT = "SuccessRateBelowSLO"
 
 
@@ -46,7 +46,25 @@ def _norm(expr: str) -> str:
 
 def test_success_rate_expr_is_exactly_ok_over_everything_but_the_two_exclusions() -> None:
     expr = _norm(_success_rule()["expr"])
-    assert expr == f"{NUMERATOR} / {DENOMINATOR} < 0.99"
+    assert expr == f"{NUMERATOR} / {DENOMINATOR} < 0.99 and {DENOMINATOR} > {MIN_VOLUME}"
+
+
+def test_success_rate_expr_has_no_clamp() -> None:
+    """clamp_min(denominator, 1) made the ratio equal the ok rate below 1 req/s (issue #66)."""
+    assert "clamp_min" not in _success_rule()["expr"]
+
+
+def test_dashboard_success_panel_uses_the_same_unclamped_ratio() -> None:
+    dashboard = json.loads((ROOT / "observability" / "dashboards" / "goodput.json").read_text())
+    exprs = [
+        target["expr"]
+        for panel in dashboard["panels"]
+        for target in panel.get("targets", [])
+        if NUMERATOR in target["expr"]
+    ]
+    assert exprs, "the success-rate panel is gone"
+    for expr in exprs:
+        assert DENOMINATOR in expr and "clamp_min" not in expr
 
 
 def test_success_rate_rule_keeps_its_severity_and_hold_time() -> None:
@@ -96,8 +114,15 @@ def _matchers(expr: str) -> tuple[str, re.Pattern[str]]:
 
 
 def _threshold(expr: str) -> float:
-    match = re.search(r"<\s*([\d.]+)\s*$", _norm(expr))
-    assert match
+    match = re.search(r"<\s*([\d.]+)\s+and\b", _norm(expr))
+    assert match, expr
+    return float(match.group(1))
+
+
+def _min_volume(expr: str) -> float:
+    """The `... > N` guard after `and`: the denominator rate below which nothing fires."""
+    match = re.search(r"\band\s+.*\}\[\d+m\]\)\)\s*>\s*([\d.]+)\s*$", _norm(expr))
+    assert match, expr
     return float(match.group(1))
 
 
@@ -114,8 +139,11 @@ def _ratio_fires(test: dict[str, Any], eval_s: float) -> tuple[bool, float]:
             numerator += rate
         if not excluded.fullmatch(outcome):  # outcome!~"..." keeps everything else
             denominator += rate
-    ratio = numerator / max(denominator, 1.0)  # clamp_min(..., 1)
-    return ratio < _threshold(expr), ratio
+    if denominator == 0:  # division by zero yields no sample in PromQL: nothing can fire
+        return False, float("nan")
+    ratio = numerator / denominator
+    guarded = denominator > _min_volume(expr)  # `and <denominator> > N`: enough traffic to judge
+    return ratio < _threshold(expr) and guarded, ratio
 
 
 def _to_seconds(duration: str) -> float:
@@ -150,7 +178,8 @@ def test_the_rule_test_file_covers_the_required_scenarios() -> None:
     fired = [bool(t["alert_rule_test"][-1]["exp_alerts"]) for t in tests]
     # Mixed ok + shed + truncated fires; ok + the two exclusions only does not.
     assert {"ok", "shed", "truncated"} <= by_outcomes[0] and fired[0]
-    assert by_outcomes[-1] == {"ok", "unauthorized", "rate_limited"} and not fired[-1]
+    negative = by_outcomes.index({"ok", "unauthorized", "rate_limited"})
+    assert not fired[negative]
     # A later label counts without a rule change.
     assert any(
         "pool_timeout" in outcomes and f for outcomes, f in zip(by_outcomes, fired, strict=True)
@@ -179,7 +208,7 @@ def test_old_denominator_would_have_stayed_green_on_a_truncated_stream() -> None
         )
         for e in truncated_only["input_series"]
     }
-    old_ratio = rates["ok"] / max(rates["ok"] + rates.get("error", 0.0), 1.0)
+    old_ratio = rates["ok"] / (rates["ok"] + rates.get("error", 0.0))
     assert old_ratio >= 0.99  # silently green before WP-04
     assert _ratio_fires(truncated_only, 900.0)[0]  # pages now
 
@@ -196,3 +225,38 @@ def test_promtool_test_rules_passes() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_the_rule_test_file_covers_low_traffic_and_idle() -> None:
+    """Regression for issue #66: low-volume healthy traffic and an idle gateway stay quiet."""
+    tests = yaml.safe_load(RULE_TESTS.read_text())["tests"]
+
+    def total_rate(test: dict[str, Any]) -> float:
+        interval_s = _to_seconds(test["interval"])
+        return sum(
+            _rate(_parse_series(e, interval_s)[1], interval_s, 900.0) for e in test["input_series"]
+        )
+
+    quiet = [t for t in tests if not t["alert_rule_test"][-1]["exp_alerts"]]
+    assert any(0.1 < total_rate(t) < 1 and _ratio_fires(t, 900.0)[0] is False for t in quiet), (
+        "need a healthy sub-1 req/s case that stays quiet"
+    )
+    assert any(total_rate(t) == 0 for t in quiet), "need an all-zero idle case that stays quiet"
+    # The sub-1 req/s failing case fires: the guard is a volume floor, not a rate cap.
+    assert any(0.1 < total_rate(t) < 1 and t["alert_rule_test"][-1]["exp_alerts"] for t in tests)
+
+
+def test_old_clamp_would_have_paged_on_healthy_low_traffic_and_idle() -> None:
+    """Pin the defect: with clamp_min(denominator, 1) both quiet cases evaluate below 0.99."""
+    tests = yaml.safe_load(RULE_TESTS.read_text())["tests"]
+    for t in tests:
+        interval_s = _to_seconds(t["interval"])
+        rates = [
+            _rate(_parse_series(e, interval_s)[1], interval_s, 900.0) for e in t["input_series"]
+        ]
+        labels = [_parse_series(e, interval_s)[0]["outcome"] for e in t["input_series"]]
+        ok = sum(r for r, o in zip(rates, labels, strict=True) if o == "ok")
+        den = sum(rates)
+        if den < 1 and not t["alert_rule_test"][-1]["exp_alerts"] and ok / max(den, 1.0) < 0.99:
+            return
+    raise AssertionError("no quiet case that the old clamp would have paged")

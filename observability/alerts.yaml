@@ -9,6 +9,11 @@
 # denominator is every outcome except `unauthorized` (no valid identity) and
 # `rate_limited` (one tenant over its own quota). Shed, truncated, error and pool_timeout
 # all count against it, and a `!~` selector cannot go stale when a label is added.
+# The ratio is a plain division, guarded by a minimum volume (the denominator rate must exceed
+# 0.1 requests per second). The old `clamp_min(denominator, 1)` turned the ratio into the raw ok
+# rate below 1 req/s, so 0.5 req/s of perfect traffic paged and an idle gateway (0 / 1 = 0)
+# paged after 5 minutes (issue #66). With no traffic at all, 0 / 0 is NaN and nothing fires.
+# Trade-off: below 0.1 req/s (one request every ten seconds) the alert is silent by design.
 # Rule unit tests: observability/tests/alerts_test.yaml (`promtool test rules`).
 groups:
   - name: glm-serving-slo
@@ -33,8 +38,10 @@ groups:
         expr: |
           sum(rate(gateway_requests_total{outcome="ok"}[5m]))
           /
-          clamp_min(sum(rate(gateway_requests_total{outcome!~"unauthorized|rate_limited"}[5m])), 1)
+          sum(rate(gateway_requests_total{outcome!~"unauthorized|rate_limited"}[5m]))
           < 0.99
+          and
+          sum(rate(gateway_requests_total{outcome!~"unauthorized|rate_limited"}[5m])) > 0.1
         for: 5m
         labels: { severity: critical }
         annotations:

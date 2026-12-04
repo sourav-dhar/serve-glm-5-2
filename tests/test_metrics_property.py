@@ -122,24 +122,74 @@ def test_shuffling_records_leaves_the_summary_unchanged(
     assert summ(shuffled) == summ(records)
 
 
+def _passing_level(n: int) -> list[RequestRecord]:
+    return [
+        RequestRecord(ttft_s=0.4, e2e_s=4.0, output_tokens=10, status=200, success=True)
+        for _ in range(n)
+    ]
+
+
+def _failing_level(n: int, kind: str, outcome: Outcome) -> list[RequestRecord]:
+    """``n`` good records plus one that breaks the SLO (n is at most 20, so one miss in n + 1
+    records is below the 99% success rate and the 95% goodput)."""
+    records = _passing_level(n)
+    if kind == "failed":
+        records.append(
+            RequestRecord(
+                ttft_s=None,
+                e2e_s=None,
+                output_tokens=0,
+                status=500,
+                success=False,
+                outcome=outcome.value,
+            )
+        )
+    elif kind == "timeout":
+        records.append(timeout_record())
+    else:  # one request over the latency bound: goodput and p99 both fail
+        records.append(
+            RequestRecord(ttft_s=0.4, e2e_s=25.0, output_tokens=10, status=200, success=True)
+        )
+    return records
+
+
+@st.composite
+def pass_fail_patterns(draw: st.DrawFn) -> list[tuple[bool, list[RequestRecord]]]:
+    """Per level: (it must pass, its records), built to pass or to fail on purpose."""
+    pattern = draw(st.lists(st.booleans(), min_size=1, max_size=8))
+    levels = []
+    for passes in pattern:
+        n = draw(st.integers(1, 20))
+        if passes:
+            levels.append((True, _passing_level(n)))
+        else:
+            kind = draw(st.sampled_from(["failed", "timeout", "slow"]))
+            outcome = draw(st.sampled_from(_NOT_OK))
+            levels.append((False, _failing_level(n, kind, outcome)))
+    return levels
+
+
 @settings(deadline=None)
-@given(st.lists(any_records, min_size=1, max_size=6))
-def test_the_ceiling_level_passes_and_the_first_failing_level_fails(
-    level_records: list[list[RequestRecord]],
+@given(pass_fail_patterns())
+def test_the_ceiling_is_the_last_level_of_the_leading_all_pass_run(
+    pattern: list[tuple[bool, list[RequestRecord]]],
 ) -> None:
     levels = []
-    for i, recs in enumerate(level_records):
+    for i, (_, recs) in enumerate(pattern):
         s = summ(recs)
-        s["offered_concurrency"] = i + 1
+        s["offered_concurrency"] = (i + 1) * 4
         levels.append(s)
+    # The records were built to pass or fail, and the summaries agree.
+    assert [lv["slo_met"] for lv in levels] == [p for p, _ in pattern]
+
+    lead = 0
+    while lead < len(pattern) and pattern[lead][0]:
+        lead += 1
     c = find_ceiling(levels, SLO)
-    flags = [lv["slo_met"] for lv in levels]
-    if c["ceiling"] is not None:
-        assert all(flags[: c["ceiling"]])  # every level up to the ceiling passes
-    if c["first_failing"] is not None:
-        assert flags[c["first_failing"] - 1] is False
-        assert c["ceiling"] == c["first_failing"] - 1 or c["ceiling"] is None
-    if c["ceiling"] is None and c["first_failing"] is not None:
-        assert c["first_failing"] == 1
-    if c["first_failing"] is None:
-        assert all(flags)
+    assert c["ceiling"] == (None if lead == 0 else levels[lead - 1]["offered_concurrency"])
+    assert c["first_failing"] == (
+        None if lead == len(pattern) else levels[lead]["offered_concurrency"]
+    )
+    # A pass above the first failure never extends the ceiling.
+    if lead < len(pattern):
+        assert c["ceiling"] is None or c["ceiling"] < c["first_failing"]

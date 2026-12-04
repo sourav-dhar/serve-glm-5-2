@@ -82,7 +82,28 @@ class Config:
     # Upstream timeouts and bounded retries.
     connect_timeout: float = 5.0
     request_timeout: float = 120.0
+    # How long a request may wait for a free pooled connection before it is answered 503
+    # gateway_saturated. Short on purpose: it must not reuse request_timeout (120 s), or
+    # PoolExhausted would never fire under saturation and callers would just stall.
+    pool_timeout: float = 5.0
     max_retries: int = 2
+
+    def __post_init__(self) -> None:
+        # A pool smaller than the admission limit silently queues admitted requests inside
+        # httpx, so refuse it at start-up instead of letting it show up as latency.
+        if self.max_connections is None:
+            return
+        if self.max_connections < 1:
+            raise ValueError(
+                f"GATEWAY_MAX_CONNECTIONS must be at least 1 (got {self.max_connections})"
+            )
+        if self.max_connections < self.max_inflight:
+            raise ValueError(
+                f"GATEWAY_MAX_CONNECTIONS ({self.max_connections}) must be at least "
+                f"GATEWAY_MAX_INFLIGHT ({self.max_inflight}): a smaller pool silently queues "
+                "admitted requests inside the HTTP client. Raise it, or leave it blank to "
+                "derive it."
+            )
 
     @property
     def pool_max_connections(self) -> int:
@@ -124,5 +145,6 @@ def load_config() -> Config:
         max_keepalive_connections=_optional_int("GATEWAY_MAX_KEEPALIVE_CONNECTIONS"),
         connect_timeout=float(os.environ.get("GATEWAY_CONNECT_TIMEOUT", "5")),
         request_timeout=float(os.environ.get("GATEWAY_REQUEST_TIMEOUT", "120")),
+        pool_timeout=float(os.environ.get("GATEWAY_POOL_TIMEOUT", "5")),
         max_retries=int(os.environ.get("GATEWAY_MAX_RETRIES", "2")),
     )

@@ -30,9 +30,20 @@ Two clocks, two kinds of timeout:
   with ``asyncio.wait_for`` (which works on Python 3.10, unlike ``asyncio.timeout``). A stream
   that keeps trickling tokens still hits it. It is the value timeouts are censored at in
   ``harness.metrics.summarize``.
-- ``RequestSpec.timeout_s`` is the httpx **per-operation** timeout (connect, write, read,
-  pool). It never bounds a stream that keeps sending bytes, so it is not a deadline; it only
-  stops a request from hanging on a dead connection.
+- ``RequestSpec.timeout_s`` is the httpx **per-operation** timeout (connect, write, read). It
+  never bounds a stream that keeps sending bytes, so it is not a deadline; it only stops a request
+  from hanging on a dead connection. The pool wait is shorter (``_POOL_WAIT_S``): waiting for a
+  free connection is the load generator's own limit, not the service's latency.
+
+How a client-side failure is recorded (``RequestRecord.error_type`` says which):
+
+- ``pool_timeout``, ``connect_timeout``, ``write_timeout``, ``connect_error``: outcome ``error``;
+  nothing here says the service was slow. ``transport_error``: the connection broke (no bytes:
+  ``error``; some bytes: ``upstream_truncated``).
+- ``read_timeout``: a read stall, outcome ``timeout`` with the real elapsed time. The
+  whole-request deadline is also ``timeout`` (``error_type`` unset), with the deadline as elapsed.
+- Any other exception inside a request becomes an ``error`` record named after the exception class,
+  so one bug never loses a level's records (``run_level``).
 """
 
 from __future__ import annotations
@@ -56,6 +67,11 @@ _FILLER = (
 # concurrency, never below the httpx default.
 _POOL_FLOOR = 100
 _POOL_SLACK = 16
+
+# The longest a request waits for a free connection before it is recorded as the load generator's
+# own ``pool_timeout`` error. It must stay well under the whole-request deadline (60 s by
+# default), or the deadline would fire first and book the wait as a service timeout.
+_POOL_WAIT_S = 10.0
 
 # Added to the deadline when a timeout is declared from outside the parser, so the parser's
 # strictly-greater-than check sees the deadline as passed even if the two clocks differ by a hair.
@@ -112,6 +128,11 @@ class _Exchange:
         self.http_error: StreamResult | None = None
 
 
+def _timeout(spec: RequestSpec) -> httpx.Timeout:
+    """Per-operation httpx timeouts: ``timeout_s`` for connect, read and write; a short pool wait."""
+    return httpx.Timeout(spec.timeout_s, pool=min(_POOL_WAIT_S, spec.timeout_s))
+
+
 def client_limits(concurrency: int) -> httpx.Limits:
     """Pool limits that cover ``concurrency`` in-flight requests, with some slack.
 
@@ -150,7 +171,7 @@ async def _exchange(
         url,
         json=_payload(spec),
         headers=headers,
-        timeout=httpx.Timeout(spec.timeout_s),
+        timeout=_timeout(spec),
     ) as resp:
         ex.status = resp.status_code
         if resp.status_code >= 300:
@@ -161,6 +182,13 @@ async def _exchange(
             return
         async for chunk in resp.aiter_bytes():
             ex.parser.feed(chunk, time.perf_counter())
+
+
+def _client_error(error_type: str, started: float) -> StreamResult:
+    """An ``error`` that is the client's or the network's doing, at the real elapsed time."""
+    return StreamResult(
+        outcome=Outcome.ERROR, error_type=error_type, elapsed_s=time.perf_counter() - started
+    )
 
 
 async def one_request(
@@ -189,18 +217,25 @@ async def one_request(
     except httpx.PoolTimeout:
         # Client-side saturation: no connection was free. That is the load generator's limit,
         # not a slow service, so it must not be censored in as a service timeout.
-        result = StreamResult(
-            outcome=Outcome.ERROR,
-            error_type="pool_timeout",
-            elapsed_s=time.perf_counter() - started,
-        )
+        result = _client_error("pool_timeout", started)
+    except httpx.ConnectTimeout:
+        result = _client_error("connect_timeout", started)
+    except httpx.WriteTimeout:
+        result = _client_error("write_timeout", started)
     except httpx.TimeoutException:
-        # A per-operation httpx timeout: no bytes for ``timeout_s``. Scored as a timeout.
-        result = parser.finish(declared_timeout)
+        # What is left is a read stall (and httpx's own whole-operation timeouts): no bytes for
+        # ``timeout_s``. A timeout, recorded at the real time it took.
+        result = replace(
+            parser.finish(time.perf_counter(), timed_out=True), error_type="read_timeout"
+        )
+    except httpx.ConnectError:
+        result = _client_error("connect_error", started)
     except httpx.HTTPError:
-        # Connect failure, reset, protocol error. With no bytes it is an error; with some it is
-        # a cut stream (the parser decides).
+        # A reset or protocol error. With no bytes it is an error; with some it is a cut stream
+        # (the parser decides); either way the cause is a transport failure.
         result = parser.finish(time.perf_counter(), eof=False)
+        if result.error_type is None:
+            result = replace(result, error_type="transport_error")
     result = replace(result, http_status=ex.status)
     sent_at = 0.0 if run_start is None else started - run_start
     record = RequestRecord.from_stream_result(result, sent_at=sent_at)
@@ -226,14 +261,26 @@ async def run_level(
     """
     sem = asyncio.Semaphore(concurrency)
     limits = client_limits(concurrency)
-    timeout = httpx.Timeout(spec.timeout_s)
+    timeout = _timeout(spec)
 
     async with httpx.AsyncClient(limits=limits, timeout=timeout, transport=transport) as client:
         start = time.perf_counter()
 
         async def worker() -> RequestRecord:
             async with sem:
-                return await one_request(client, spec, run_start=start)
+                sent_at = time.perf_counter() - start
+                try:
+                    return await one_request(client, spec, run_start=start)
+                except Exception as exc:  # retained as a failure, never lost with the level
+                    return RequestRecord(
+                        ttft_s=None,
+                        e2e_s=None,
+                        output_tokens=0,
+                        status=0,
+                        outcome=Outcome.ERROR.value,
+                        error_type=type(exc).__name__,
+                        sent_at=sent_at,
+                    )
 
         records = list(await asyncio.gather(*(worker() for _ in range(num_requests))))
         duration = time.perf_counter() - start

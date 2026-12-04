@@ -24,8 +24,11 @@ Other rules, all predeclared so the choice is visible in every summary:
 
 - **Percentile population.** The default, ``ok_plus_censored_timeouts``, takes the
   requests sent inside the measurement window and admitted, and within those the ``ok``
-  requests plus timeouts censored at the timeout value. A p99 that falls in the censored
-  tail is a lower bound (``p99_is_censored_lower_bound``). The alternative,
+  requests plus timeouts censored at the timeout value. A timeout that had already seen its
+  first token keeps that measured TTFT (only its latency is censored); a timeout with no first
+  token is censored at the timeout value for TTFT too. A percentile that falls in the censored
+  tail is a lower bound (``p99_is_censored_lower_bound``, ``ttft_p95_is_censored_lower_bound``,
+  and ``ttft_is_censored_lower_bound`` for any reported TTFT percentile). The alternative,
   ``completed_only``, takes ``ok`` requests only. The name is echoed in the summary as
   ``percentile_population``.
 - **Which TTFT binds.** The SLO term binds to first-token TTFT. The reasoning and visible
@@ -34,7 +37,10 @@ Other rules, all predeclared so the choice is visible in every summary:
   sent inside the window that finishes during the drain still counts.
 - **Tokens.** The primary good-token rate counts every generated token (the engine's
   ``usage.completion_tokens`` when present, else the client count) of good requests. The
-  visible-only rate is secondary.
+  visible-only rate is secondary: ``usage.completion_tokens - usage reasoning tokens`` when both
+  exist, else the client's visible count. The client count is one per streamed delta, an estimate
+  that undercounts under MTP, so each summary reports ``good_requests_without_usage`` and
+  ``good_requests_token_estimated`` and adds a ``token_basis_note`` when either is non-zero.
 - **Level pass.** A level passes only if TTFT p95, e2e p99, success rate and goodput all
   meet the SLO. The ceiling is the highest contiguous pass; the best-cost point is the
   cheapest passing level and need not be contiguous.
@@ -42,8 +48,10 @@ Other rules, all predeclared so the choice is visible in every summary:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from itertools import pairwise
 from typing import Any, Protocol
 
 from .protocol import Outcome
@@ -89,6 +97,16 @@ class StreamResultLike(Protocol):
     def usage_completion_tokens(self) -> int | None: ...
     @property
     def usage_missing(self) -> bool: ...
+    @property
+    def usage_reasoning_tokens(self) -> int | None: ...
+    @property
+    def finish_reason(self) -> str | None: ...
+    @property
+    def error_type(self) -> str | None: ...
+    @property
+    def saw_done(self) -> bool: ...
+    @property
+    def continuous_usage(self) -> bool: ...
 
 
 def _derive_outcome(status: int, success: bool, shed: bool) -> str:
@@ -126,6 +144,13 @@ class RequestRecord:
     usage_completion_tokens: int | None = None
     usage_missing: bool = False
     sent_at: float | None = None  # seconds on the run clock, for the measurement window
+    # What explains a failure (L-34: stop reasons and truncation per request). Omitted from the
+    # JSON when at their defaults.
+    finish_reason: str | None = None
+    error_type: str | None = None
+    saw_done: bool = False
+    continuous_usage: bool = False
+    usage_reasoning_tokens: int | None = None
 
     def __post_init__(self) -> None:
         if self.outcome:
@@ -141,14 +166,23 @@ class RequestRecord:
         for key in ("itl_samples", "inter_chunk_s"):
             if not d[key]:
                 del d[key]
-        for key in ("ttft_reasoning_s", "ttft_visible_s", "usage_completion_tokens", "sent_at"):
+        for key in (
+            "ttft_reasoning_s",
+            "ttft_visible_s",
+            "usage_completion_tokens",
+            "sent_at",
+            "finish_reason",
+            "error_type",
+            "usage_reasoning_tokens",
+        ):
             if d[key] is None:
                 del d[key]
         for key in ("visible_tokens", "reasoning_tokens"):
             if d[key] == 0:
                 del d[key]
-        if not d["usage_missing"]:
-            del d["usage_missing"]
+        for key in ("usage_missing", "saw_done", "continuous_usage"):
+            if not d[key]:
+                del d[key]
         return d
 
     @classmethod
@@ -171,6 +205,11 @@ class RequestRecord:
             usage_completion_tokens=d.get("usage_completion_tokens"),
             usage_missing=bool(d.get("usage_missing")),
             sent_at=d.get("sent_at"),
+            finish_reason=d.get("finish_reason"),
+            error_type=d.get("error_type"),
+            saw_done=bool(d.get("saw_done")),
+            continuous_usage=bool(d.get("continuous_usage")),
+            usage_reasoning_tokens=d.get("usage_reasoning_tokens"),
         )
 
     @classmethod
@@ -191,12 +230,12 @@ class RequestRecord:
             usage_completion_tokens=result.usage_completion_tokens,
             usage_missing=result.usage_missing,
             sent_at=sent_at,
+            finish_reason=result.finish_reason,
+            error_type=result.error_type,
+            saw_done=result.saw_done,
+            continuous_usage=result.continuous_usage,
+            usage_reasoning_tokens=result.usage_reasoning_tokens,
         )
-
-
-def from_stream_result(result: StreamResultLike, *, sent_at: float) -> RequestRecord:
-    """Module-level form of :meth:`RequestRecord.from_stream_result`."""
-    return RequestRecord.from_stream_result(result, sent_at=sent_at)
 
 
 def percentile(values: Sequence[float | None], p: float) -> float | None:
@@ -225,14 +264,24 @@ def is_good(record: RequestRecord, slo: Slo) -> bool:
 
 
 def _generated_tokens(r: RequestRecord) -> int:
-    """Every generated token: the engine's usage count when present, else the client's."""
+    """Every generated token: the engine's usage count when present, else the client's.
+
+    The client count is one per streamed delta: an estimate that undercounts under MTP. Callers
+    that price tokens report how many records fell back to it (see ``_without_usage``).
+    """
     if r.usage_completion_tokens is not None:
         return r.usage_completion_tokens
     return r.output_tokens
 
 
 def _visible_tokens(r: RequestRecord) -> int:
-    """Visible answer tokens. A legacy record that separated nothing counts all as visible."""
+    """Visible answer tokens.
+
+    The engine's completion count minus its reasoning count when it reports both; else the
+    client's visible count. A legacy record that separated nothing counts all as visible.
+    """
+    if r.usage_completion_tokens is not None and r.usage_reasoning_tokens is not None:
+        return max(r.usage_completion_tokens - r.usage_reasoning_tokens, 0)
     if r.visible_tokens or r.reasoning_tokens:
         return r.visible_tokens
     return r.output_tokens
@@ -254,16 +303,16 @@ def _slo_checks(
     }
 
 
-def _p99_is_censored(uncensored: Sequence[float], censored: Sequence[float]) -> bool:
-    """Whether the e2e p99 rank lands on an imputed (censored) value, so it is a lower bound.
+def _rank_is_censored(uncensored: Sequence[float], censored: Sequence[float], p: float) -> bool:
+    """Whether the rank of percentile ``p`` lands on an imputed (censored) value.
 
-    On a tie between a measured and an imputed value the imputed one sorts last, which keeps
-    the flag conservative.
+    A percentile at such a rank is a lower bound, not a measurement. On a tie between a measured
+    and an imputed value the imputed one sorts last, which keeps the flag conservative.
     """
     if not censored:
         return False
     n = len(uncensored) + len(censored)
-    rank = 0.99 * (n - 1)
+    rank = (p / 100.0) * (n - 1)
     low = int(rank)
     index = low if rank == low else low + 1  # the upper interpolation point has weight
     pop = sorted([(v, 0) for v in uncensored] + [(v, 1) for v in censored])
@@ -315,7 +364,9 @@ def summarize(
     admitted = offered - n_shed - n_rate_limited
 
     censor = population == POPULATION_DEFAULT
-    censored: list[float] = []
+    censored: list[float] = []  # one imputed latency per timeout
+    ttft_censored: list[float] = []  # imputed only for timeouts that never saw a first token
+    ttft_observed: list[float] = []  # a timeout's measured TTFT stays measured
     if censor and n_timeout:
         if timeout_s is None:
             raise ValueError(
@@ -323,8 +374,15 @@ def summarize(
                 f"{POPULATION_DEFAULT!r} population censors it at the timeout value"
             )
         censored = [timeout_s] * n_timeout
+        for r in inside:
+            if r.outcome == Outcome.TIMEOUT.value:
+                if r.ttft_s is None:
+                    ttft_censored.append(timeout_s)
+                else:
+                    ttft_observed.append(r.ttft_s)
 
-    ttfts = [r.ttft_s for r in ok if r.ttft_s is not None] + censored
+    ttft_uncensored = [r.ttft_s for r in ok if r.ttft_s is not None] + ttft_observed
+    ttfts = ttft_uncensored + ttft_censored
     e2e_ok = [r.e2e_s for r in ok if r.e2e_s is not None]
     e2es = e2e_ok + censored
     itls: list[float] = []
@@ -342,13 +400,17 @@ def summarize(
     good_tokens = sum(_generated_tokens(r) for r in good)
     good_visible = sum(_visible_tokens(r) for r in good)
 
+    estimated = sum(1 for r in good if r.usage_completion_tokens is None)
+    without_usage = sum(1 for r in good if r.usage_completion_tokens is None or r.usage_missing)
+    ttft_flags = [_rank_is_censored(ttft_uncensored, ttft_censored, p) for p in (50, 95, 99)]
+
     ttft_p95_s = percentile(ttfts, 95)
     e2e_p99_s = percentile(e2es, 99)
     success_rate = len(ok) / offered if offered else 0.0
     goodput_fraction = len(good) / offered if offered else 0.0
     checks = _slo_checks(ttft_p95_s, e2e_p99_s, success_rate, goodput_fraction, slo)
 
-    return {
+    summary: dict[str, Any] = {
         "offered": offered,
         "completed": len(ok),
         "good": len(good),
@@ -370,8 +432,12 @@ def summarize(
         "output_tokens_per_s": round(rate(total_tokens), 2),
         "good_output_tokens_per_s": round(rate(good_tokens), 2),
         "good_visible_tokens_per_s": round(rate(good_visible), 2),
+        "good_requests_without_usage": without_usage,
+        "good_requests_token_estimated": estimated,
         "percentile_population": population,
-        "p99_is_censored_lower_bound": _p99_is_censored(e2e_ok, censored),
+        "p99_is_censored_lower_bound": _rank_is_censored(e2e_ok, censored, 99),
+        "ttft_p95_is_censored_lower_bound": ttft_flags[1],
+        "ttft_is_censored_lower_bound": any(ttft_flags),
         "ttft_p50_ms": _ms(percentile(ttfts, 50)),
         "ttft_p95_ms": _ms(ttft_p95_s),
         "ttft_p99_ms": _ms(percentile(ttfts, 99)),
@@ -397,6 +463,14 @@ def summarize(
             "good_visible_tokens_per_s": rate(good_visible),
         },
     }
+    if without_usage or estimated:
+        summary["token_basis_note"] = (
+            f"{estimated} of {len(good)} good requests use the client's token estimate and "
+            f"{without_usage} lack an engine usage count, so the primary cost token count "
+            "includes estimates (one token per streamed delta, which undercounts under MTP and "
+            "so overstates cost)"
+        )
+    return summary
 
 
 def level_passes(level: Mapping[str, Any], slo: Slo) -> tuple[bool, list[str]]:
@@ -424,6 +498,20 @@ def level_passes(level: Mapping[str, Any], slo: Slo) -> tuple[bool, list[str]]:
     return (not failed, failed)
 
 
+def _by_load(levels: Sequence[Mapping[str, Any]], load_key: str) -> list[Mapping[str, Any]]:
+    """Levels sorted by ``load_key``; a repeated load value is refused.
+
+    Two levels at the same load would make the answer depend on their order in the input.
+    """
+    ordered = sorted(levels, key=lambda lv: lv[load_key])
+    for a, b in pairwise(ordered):
+        if a[load_key] == b[load_key]:
+            raise ValueError(
+                f"duplicate {load_key} value {a[load_key]!r}: each load level may appear once"
+            )
+    return ordered
+
+
 def find_ceiling(
     levels: Sequence[Mapping[str, Any]],
     slo: Slo,
@@ -444,7 +532,7 @@ def find_ceiling(
     ``offered_concurrency`` it also carries ``ceiling_concurrency`` and
     ``first_failing_concurrency`` for older callers.
     """
-    ordered = sorted(levels, key=lambda lv: lv[load_key])
+    ordered = _by_load(levels, load_key)
     target = slo.goodput_fraction
 
     last_good: Any = None
@@ -487,7 +575,7 @@ def find_ceiling(
 
 def cost_per_million(usd_per_hour: float, tokens_per_s: float | None) -> float | None:
     """Dollars per million tokens at a steady token rate; None when there is no finite cost."""
-    if tokens_per_s is None or tokens_per_s <= 0:
+    if tokens_per_s is None or not math.isfinite(tokens_per_s) or tokens_per_s <= 0:
         return None
     return usd_per_hour / (tokens_per_s * 3600.0 / 1_000_000.0)
 
@@ -512,7 +600,7 @@ def best_cost_point(
     key = "good_output_tokens_per_s" if token_basis == "all" else "good_visible_tokens_per_s"
 
     best: dict[str, Any] | None = None
-    for lv in sorted(levels, key=lambda x: x[load_key]):
+    for lv in _by_load(levels, load_key):
         if not level_passes(lv, slo)[0]:
             continue
         raw: Mapping[str, Any] = lv.get("raw") or {}

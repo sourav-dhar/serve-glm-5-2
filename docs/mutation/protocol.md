@@ -12,12 +12,13 @@ tests run against the mutants are `tests/test_protocol.py` and `tests/test_proto
 | Run | Mutants | Killed | Survived | Timeout |
 |---|---|---|---|---|
 | First, with the tests as they stood | 890 | 760 | 129 | 1 |
-| Final | 874 | 844 | 29 | 1 |
+| Final (initial WP-04 work) | 874 | 844 | 29 | 1 |
+| After the review fixes (below) | 926 | 896 | 29 | 1 |
 
-Score: 844 of 874 killed (96.6%). The 1 timeout is an infinite loop (see below), which the run
-detects, so 845 of 874 are detected (96.7%). All 29 survivors are equivalent mutants, justified
+Score: 896 of 926 killed (96.8%). The 1 timeout is an infinite loop (see below), which the run
+detects, so 897 of 926 are detected (96.9%). All 29 survivors are equivalent mutants, justified
 below, so no survivor stands for a behaviour that is untested. The metrics half of the same run
-is unchanged: 822 of 822 killed (`docs/mutation/metrics.md`).
+is 933 of 933 killed (`docs/mutation/metrics.md`).
 
 ## What changed between the runs
 
@@ -52,17 +53,16 @@ is unchanged: 822 of 822 killed (`docs/mutation/metrics.md`).
   - `bool(params.get("expect_length_stop", False))` became `bool(params.get("expect_length_stop"))`
     (a `None` default and a `False` default are the same to `bool`), as was done for metrics.
 
-## Surviving mutants and why each is equivalent (29)
+## Surviving mutants and why each is equivalent (29, numbering of the final run)
 
 | Mutants (as listed by `mutmut results`) | Mutation | Why no test can tell it apart |
 |---|---|---|
-| `__init__` 9, 14 | `_timed_out`, `_has_error` start as `None` instead of `False` | Both are only read in boolean tests, where `None` and `False` act the same. |
+| `__init__` 10, 14, 19 | `_skipping`, `_timed_out`, `_has_error` start as `None` instead of `False` | All three are only read in boolean tests, where `None` and `False` act the same. |
 | `feed` 7, 8 | the latch `_timed_out = True` becomes `None` or `False` | The latch caches a predicate that cannot go back: time is clamped so it never decreases, and the deadline is fixed, so `_deadline_hit` stays true. A later `feed` re-detects the timeout and discards its data; `finish` re-detects it and sets the flag. The outcome and every field are the same. |
 | `feed` 2 | `A or B or C` in the guard becomes `(A and B) or C` | The only case that differs is a `feed` after `finish` (result already built, frozen tuples). The extra work changes nothing anyone can read. The guard stays as a cheap, explicit statement that a finished parser ignores input. |
 | `feed` 10 | `_bytes_seen += n` becomes `-= n` | `_bytes_seen` is only compared with 0. A sum of non-negative lengths is zero exactly when a sum of non-positive ones is. |
 | `feed` 15 | `_drain(final=False)` becomes `final=None` | `final` is only tested for truth. |
-| `_drain` 10 | `search(buf, start)` becomes `search(buf, )` | The search restarts at 0 and never advances, an infinite loop on any buffer with a line ending. mutmut reports it as a timeout: it is detected (every protocol test hangs and is stopped), not survived. |
-| `_drain` 19 | `start < n` becomes `start <= n` | When `start == n` the leftover is empty, `_line(b"")` returns at once. |
+| `_drain` 10 | `search(buf, scan)` becomes `search(buf, )` | The search restarts at 0 on every call and never advances past a line ending, an infinite loop on any buffer with one. mutmut reports it as a timeout: it is detected (the protocol tests hang and are stopped), not survived. |
 | `_data` 15 | codec name `"UTF-8"` for `"utf-8"` | Python treats them as the same codec. |
 | `_build` 9, 12, 13 | `zip(chunks, counts, strict=True)` becomes `None`, absent or `False` | `counts` has one entry per chunk by construction, so the lengths always match and `strict` never raises. Ruff requires the explicit argument (B905), so it stays. |
 | `_build` 25, 28 | `zip(times, times[1:], strict=False)` becomes `None` or absent | `None` and the default behave exactly like `False`. (`strict=False` is intended: the slice is one shorter.) |
@@ -73,6 +73,25 @@ is unchanged: 822 of 822 killed (`docs/mutation/metrics.md`).
 | `build_replay` 50, 53, 54 | `zip(times, events, strict=True)` becomes `None`, absent or `False` | The branch above it raises when the lengths differ, and the default times have the right length, so `strict` never raises. |
 | `parse_http_response` 10, 11 | `if i >= 0` becomes `i > 0` or `i >= 1` | A separator at offset 0 means an empty head, which is rejected as "not an HTTP response" whether the separator is used or not. |
 | `parse_http_response` 27, 30 | `split(b"\n", 1)` becomes `split(b"\n", )` or `split(b"\n", 2)` | Only element `[0]`, the first line, is used, and it is the same for any `maxsplit` of 1 or more (or the default). |
+
+## After the review fixes (B2, the line cap, error-frame shapes, a declared timeout)
+
+The review fixes changed `protocol.py`: the fixed-length classification of a normal finish, the
+error-frame rule (non-empty string or object, vLLM's unwrapped error object), the scan offset and the
+1 MiB pending-line cap in `_drain`, and `finish(timed_out=True)`. The first run over the new code
+(metrics and protocol together: 1872 mutants) left 36 survivors and 1 timeout in this file; 29
+survive after the fixes, the same 29 equivalent mutants as above (renumbered).
+
+- **The 36 survivors were the 29 equivalent ones above plus 7 new.** Two of the 7 were killed by new
+  tests: a stream starting with a blank line (the scan offset starting at 1), and the flag that
+  marks an over-long line being skipped, asserted to be exactly `False` once the line ends.
+- **The other 5 were removed by simplifying `_drain`.** It ended with `line_start = len(buf)` in
+  three branches, each followed by `del buf[:line_start]`, so `line_start = None` (which deletes
+  everything too) could not be told apart; those branches now call `buf.clear()`. The final
+  branch's `rest > 0` guard was redundant (`_line(b"")` returns at once), so it is `elif final:`
+  and the two boundary mutants on it are gone. A dead branch (a final unterminated line over the
+  cap) was deleted: the cap is enforced in `feed`, so what remains at `finish` is never over it.
+  A test for a one-byte unterminated last line (counted as malformed) pins the behaviour anyway.
 
 ## What this score does and does not say
 

@@ -4,6 +4,6 @@
     "harness/__init__.py": "2d37bc6f6e8b6250fa36787d6c48dff8ae02c0bec7b7935649a7481e0c6c79ea",
     "harness/mock_engine.py": "fe0724accac5eb9e20828b3d92d3e7b452151a9bb24d6101b7af17e57f4c7e02",
     "analysis/__init__.py": "b7875958b3b121274d61c4edb84721640f305a886836be2068de887f1c37e79f",
-    "analysis/goodput_curve.py": "52edbe9a6f6106daec94db957f66f068c70ee97947cb7f0e20dfe3408da947c0"
+    "analysis/goodput_curve.py": "4776eab67317589a04801a4930f208bb1c476a14210668c083c0a0479224e718"
   }
 }

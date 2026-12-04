@@ -316,6 +316,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "expect_length_stop": args.expect_length_stop,
         "usd_per_hour": args.usd_per_hour,
         "slo": {
+            "prompt_tokens": slo.prompt_tokens,
+            "output_tokens": slo.output_tokens,
             "ttft_p95_ms": slo.ttft_p95_ms,
             "e2e_p99_s": slo.e2e_p99_s,
             "success_rate": slo.success_rate,

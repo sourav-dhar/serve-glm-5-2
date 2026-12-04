@@ -103,7 +103,7 @@
         }
       },
       "targets": [
-        { "expr": "sum(rate(gateway_requests_total{outcome=\"ok\"}[5m])) / clamp_min(sum(rate(gateway_requests_total{outcome!~\"unauthorized|rate_limited\"}[5m])), 1)", "legendFormat": "success rate" }
+        { "expr": "sum(rate(gateway_requests_total{outcome=\"ok\"}[5m])) / sum(rate(gateway_requests_total{outcome!~\"unauthorized|rate_limited\"}[5m]))", "legendFormat": "success rate" }
       ]
     }
   ]

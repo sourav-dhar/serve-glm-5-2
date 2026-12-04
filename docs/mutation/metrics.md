@@ -10,9 +10,10 @@ Tests run against the mutants: `tests/test_metrics_full_slo.py`, `tests/test_met
 | Run | Mutants | Killed | Survived |
 |---|---|---|---|
 | First, with the initial tests | 859 | 759 | 100 |
-| Final | 822 | 822 | 0 |
+| Final (initial WP-04 work) | 822 | 822 | 0 |
+| After the review fixes (below) | 933 | 933 | 0 |
 
-Score: 100% (822 of 822 killed). No survivor needs a justification.
+Score: 100% (933 of 933 killed). No survivor needs a justification.
 
 ## What changed between the runs
 
@@ -29,3 +30,18 @@ Score: 100% (822 of 822 killed). No survivor needs a justification.
   rather than justified.
 - `success=False` passed by `from_stream_result` was an equivalent mutant (`__post_init__`
   overwrites it); `success` now has a default and the argument is gone.
+
+## After the review fixes (S6, S8, S9 and the duplicate-load check)
+
+The review fixes added code to `metrics.py` (TTFT censoring for timeouts without a first token and
+its two flags, the failure fields on `RequestRecord`, the estimate counts and note, usage-based
+visible tokens, the duplicate-load check, the non-finite rate check). The first run over the new
+code had 11 survivors in this file; the second has none.
+
+- **Killed by new tests (9 of the 11).** `saw_done` copied by `from_stream_result` (asserted
+  on the default and on an explicit value); each TTFT flag rank on its own (96 measured plus 4
+  censored for p95, 100 plus 1 for p99, and a record set whose measured TTFT sorts after the
+  imputed ones for the median); the note appearing for either count (`or`, not `and`) and its exact
+  text.
+- **Removed as equivalent (2 of the 11, by simplifying the code).** `zip(..., strict=False)` in the
+  duplicate-load check became `itertools.pairwise`, which has no `strict` argument to mutate.

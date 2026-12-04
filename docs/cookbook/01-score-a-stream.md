@@ -7,8 +7,9 @@ summary is built from invented request records. **No engine was involved**, no G
 here is a GLM-5.3 measurement or a proxy measurement. The recipe teaches how to read the output;
 real transcripts (stamped with an image digest) arrive in WP-09.
 
-Every command block below is run by CI (`tests/test_cookbook.py`), and each output block is checked
-line by line against the real output, so this page cannot drift from the code.
+Every command block below is run by CI (`tests/test_cookbook.py`). Each documented output line must
+appear in the real output: the check is by membership, so extra lines are allowed and a documented
+line that is missing or has changed fails the run. That keeps this page from drifting from the code.
 
 ## 1. A reasoning model: three TTFTs
 
@@ -117,19 +118,23 @@ lowers goodput and success rate. There are no latencies, so the TTFT and e2e fie
 ## 4. The ceiling versus the best-cost point
 
 `analysis.ceiling` reads a summary of load levels (one entry per offered concurrency, each with the
-numbers `harness.metrics.summarize` produces) and the SLO file. The summary used here,
+numbers `harness.metrics.summarize` produces). It judges every level under the SLO recorded in the
+report itself (`meta.slo`), the one the run was scored under; pass `--slo <file>` only to check that
+a file agrees with it (a different target is refused, naming the targets that differ). The summary
+used here,
 `docs/cookbook/fixtures/01-summary.json`, is **SYNTHETIC**: 200 invented requests per level, written
 by a throwaway script, with an illustrative node price of 4.99 dollars per hour that is not a Modal
 rate. Nothing in it was run on an engine.
 
 <!-- ci:run -->
 ```bash
-uv run python -m analysis.ceiling --report docs/cookbook/fixtures/01-summary.json --slo loadtest/slo.yaml --usd-per-hour 4.99
+uv run python -m analysis.ceiling --report docs/cookbook/fixtures/01-summary.json --usd-per-hour 4.99
 ```
 
 <!-- ci:expect -->
 ```text
 goodput target: 95%
+scored under the SLO recorded in the report (meta.slo)
 percentile population: ok_plus_censored_timeouts
  concurrency   goodput   success  ttft_p95_ms  e2e_p99_s  full SLO
            4    100.0%    100.0%        334.0       7.95  PASS

@@ -11,7 +11,8 @@ Two different questions, answered side by side:
   level. Pricing it needs the node's hourly cost (``--usd-per-hour`` or ``NODE_USD_PER_HOUR``).
 
 This reads ``loadtest/report/summary.json`` and prints both with the level table, so each
-value is tied to the run that produced it. When the two differ it says so and why.
+value is tied to the run that produced it. When the two differ it says so and why. Levels are
+judged under the SLO the report was scored under (``meta.slo``); see ``analysis.report_slo``.
 """
 
 from __future__ import annotations
@@ -26,8 +27,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from analysis.report_slo import raw_warning, resolve_slo  # noqa: E402
 from harness.metrics import best_cost_point, find_ceiling, level_passes  # noqa: E402
-from harness.slo import load_slo  # noqa: E402
 
 BASIS_LABEL = {
     "all": "all generated tokens (visible plus reasoning) of good requests",
@@ -38,7 +39,12 @@ BASIS_LABEL = {
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--report", default="loadtest/report/summary.json")
-    p.add_argument("--slo", default="loadtest/slo.yaml")
+    p.add_argument(
+        "--slo",
+        default=None,
+        help="an SLO file; must match the report's own SLO when the report records one "
+        "(default: the report's, else loadtest/slo.yaml)",
+    )
     p.add_argument(
         "--usd-per-hour",
         type=float,
@@ -53,14 +59,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit(f"no report at {report_path}; run `make loadtest` first")
 
     data = json.loads(report_path.read_text())
-    slo = load_slo(args.slo)
+    slo, slo_source = resolve_slo(data, args.slo)
     levels = sorted(data["levels"], key=lambda x: x["offered_concurrency"])
+    warning = raw_warning(levels)
+    if warning:
+        print(warning, file=sys.stderr)
     ceiling = find_ceiling(levels, slo)
 
     populations = sorted(
         {lv["percentile_population"] for lv in levels if "percentile_population" in lv}
     )
     print(f"goodput target: {slo.goodput_fraction:.0%}")
+    print(f"scored under {slo_source}")
     if populations:
         print(f"percentile population: {', '.join(populations)}")
     print(

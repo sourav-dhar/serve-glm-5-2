@@ -445,21 +445,45 @@ them, and the harness must agree with it.
   - *Admitted.* Admitted requests are the offered requests minus those shed or rate-limited;
     success among admitted is undefined (no value) when none was admitted.
   - *Censoring.* Timeouts are censored at the whole-request deadline for end-to-end latency and for
-    TTFT alike. A timeout record with no deadline value is an error, never a silent drop. The
-    summary flags a p99 that falls in the censored tail as a lower bound.
+    end-to-end latency, and for TTFT only when the timed-out request had not yet produced a first
+    token (one that had keeps its measured TTFT). A timeout record with no deadline value is an
+    error, never a silent drop. The summary flags every reported percentile that falls in the
+    censored tail as a lower bound (`p99_is_censored_lower_bound`, `ttft_is_censored_lower_bound`).
+    Only a whole-request deadline or a read stall is a `timeout`; a failed connect or write, or
+    the load generator's own pool wait, is an `error` with its cause recorded.
   - *Window.* A request belongs to the measurement window by its send time (start inclusive, end
     exclusive); a request with no send time is always inside it.
   - *Truncation.* A stream that ends without `[DONE]` is `upstream_truncated` even when a finish
-    reason was seen. For a fixed-length workload (`expect_length_stop`), finish `length` is `ok`
-    unless the usage count shows the cap was hit early, which is `length_truncated`.
+    reason was seen. For a fixed-length workload (`expect_length_stop`), finish `length` at the
+    requested token count is `ok` and visible content is not required. A `stop`, `tool_calls` or
+    `function_call` finish under that flag that produced fewer tokens than requested is
+    `length_truncated` (it stopped short of the fixed length; the label is reused), and one with no
+    tokens at all is `empty_visible_answer`. If the requested length is unknown, the
+    empty-visible-answer rule applies as it does without the flag. The no-visible-answer exception
+    never extends to a non-`length` finish.
   - *Inter-token latency.* The per-token estimator exists only when every token-carrying chunk
     carries a cumulative usage count (`continuous_usage_stats`): each gap between token-carrying
     chunks is divided by that chunk's token count. Otherwise the harness reports inter-chunk latency
     only and flags the client token count as an estimate.
+  - *Per-request record.* The raw JSONL keeps, besides the outcome and latencies, the finish reason,
+    the error type, whether `[DONE]` arrived, whether per-chunk usage was present and the reasoning
+    token count from usage, so a stop reason or a truncation can be read back per request.
+  - *Estimated tokens.* The primary cost token count is the engine's usage count when present and
+    the client's one-per-chunk estimate otherwise (which undercounts under MTP). Each level reports
+    how many good requests used an estimate (`good_requests_without_usage`,
+    `good_requests_token_estimated`) and carries a `token_basis_note` when any did. The visible basis
+    is usage minus usage reasoning tokens when both exist.
+  - *Which SLO.* Pass or fail in the analysis scripts uses the SLO recorded in the report
+    (`meta.slo`), not a file read later; naming a different SLO file than the report's is refused.
+    The cost per million SLO-compliant tokens is a CALC (an input price applied to a measured
+    good-token rate).
   - *Reported with the primary figures, never in their place.* TTFT-reasoning, TTFT-visible and
     inter-chunk percentiles come from `ok` requests only.
   - *Gateway.* The gateway counts a committed stream that was cut, or that closed without `[DONE]`,
-    as `truncated`. Exhaustion of its own connection pool is answered 503 `gateway_saturated` with
+    as `truncated`, and so is a stream that carries an in-stream error frame or a finish reason other
+    than stop, length, tool_calls or function_call (for example `abort`), even when `[DONE]`
+    follows. The gateway cannot know whether a client expects a length stop, so a `length` finish
+    is `ok` there; the harness verdict, which knows the workload, is the study's. Exhaustion of its own connection pool is answered 503 `gateway_saturated` with
     outcome `pool_timeout`: local saturation, not an upstream failure, so it neither retries nor
     fails over. The success-rate alert divides by every outcome except `unauthorized` and
     `rate_limited`, so truncated, shed, error and `pool_timeout` all count against it.

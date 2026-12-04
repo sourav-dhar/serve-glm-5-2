@@ -15,7 +15,6 @@ from harness.metrics import (
     best_cost_point,
     cost_per_million,
     find_ceiling,
-    from_stream_result,
     is_good,
     level_passes,
     percentile,
@@ -747,6 +746,11 @@ class FakeStreamResult:
     client_tokens: int = 50
     usage_completion_tokens: int | None = 50
     usage_missing: bool = False
+    finish_reason: str | None = "stop"
+    error_type: str | None = None
+    saw_done: bool = True
+    continuous_usage: bool = False
+    usage_reasoning_tokens: int | None = None
 
 
 def test_from_stream_result_maps_every_field() -> None:
@@ -765,6 +769,8 @@ def test_from_stream_result_maps_every_field() -> None:
     assert r.usage_completion_tokens == 50
     assert r.usage_missing is False
     assert r.sent_at == 12.5
+    assert (r.finish_reason, r.error_type, r.saw_done) == ("stop", None, True)
+    assert (r.continuous_usage, r.usage_reasoning_tokens) == (False, None)
 
 
 def test_from_stream_result_for_a_shed_and_a_truncation() -> None:
@@ -786,11 +792,10 @@ def test_from_stream_result_copies_the_lists() -> None:
     assert r.inter_chunk_s == [0.05, 0.07]
 
 
-def test_the_module_level_alias_matches_the_classmethod() -> None:
-    res = FakeStreamResult()
-    assert from_stream_result(res, sent_at=1.0) == RequestRecord.from_stream_result(
-        res, sent_at=1.0
-    )
+def test_there_is_no_module_level_from_stream_result_alias() -> None:
+    import harness.metrics as metrics
+
+    assert not hasattr(metrics, "from_stream_result")
 
 
 # --- percentile helper -----------------------------------------------------------------------
@@ -1020,3 +1025,271 @@ def test_from_json_defaults_and_each_field() -> None:
     }
     got = RequestRecord.from_json(full)
     assert got.to_json() == {**full, "success": True, "shed": False}
+
+
+# --- review fixes -----------------------------------------------------------------------------
+# S6: TTFT censoring only for timeouts that never saw a first token
+
+
+def timeout_with_ttft(ttft: float, **kw: Any) -> RequestRecord:
+    return RequestRecord(
+        ttft_s=ttft,
+        e2e_s=None,
+        output_tokens=3,
+        status=200,
+        outcome=Outcome.TIMEOUT.value,
+        **kw,
+    )
+
+
+def test_a_timeout_that_saw_a_first_token_keeps_its_ttft() -> None:
+    records = [ok(ttft=0.5) for _ in range(90)] + [timeout_with_ttft(0.5) for _ in range(10)]
+    s = summarize(records, SLO, 10.0, timeout_s=30.0)
+    assert s["raw"]["ttft_p95_s"] == pytest.approx(0.5)
+    assert s["ttft_p95_ms"] == 500.0
+    assert s["ttft_p95_is_censored_lower_bound"] is False
+    assert s["ttft_is_censored_lower_bound"] is False
+    assert s["slo_checks"]["ttft_p95"] is True
+    # The latency of the same timeouts is still censored at the deadline.
+    assert s["raw"]["e2e_p99_s"] == pytest.approx(30.0)
+    assert s["p99_is_censored_lower_bound"] is True
+
+
+def test_a_timeout_ttft_is_not_censored_even_when_it_is_slow() -> None:
+    records = [ok(ttft=0.5) for _ in range(90)] + [timeout_with_ttft(7.5) for _ in range(10)]
+    s = summarize(records, SLO, 10.0, timeout_s=30.0)
+    assert s["raw"]["ttft_p95_s"] == pytest.approx(7.5)  # measured, not the 30 s deadline
+    assert s["ttft_p95_is_censored_lower_bound"] is False
+
+
+def test_timeouts_without_a_first_token_are_censored_and_flagged() -> None:
+    records = [ok(ttft=0.5) for _ in range(90)] + [timeout() for _ in range(10)]
+    s = summarize(records, SLO, 10.0, timeout_s=30.0)
+    assert s["raw"]["ttft_p95_s"] == pytest.approx(30.0)
+    assert s["ttft_p95_is_censored_lower_bound"] is True
+    assert s["ttft_is_censored_lower_bound"] is True
+
+
+def test_the_ttft_flags_follow_each_reported_percentile_rank() -> None:
+    # 99 measured + 1 censored: only the p99 rank lands in the censored tail.
+    one = summarize([ok() for _ in range(99)] + [timeout()], SLO, 10.0, timeout_s=30.0)
+    assert one["ttft_p95_is_censored_lower_bound"] is False
+    assert one["ttft_is_censored_lower_bound"] is True  # p99 is a reported TTFT percentile
+    # 40 measured + 60 censored: the median is already a lower bound.
+    most = summarize(
+        [ok() for _ in range(40)] + [timeout() for _ in range(60)], SLO, 10.0, timeout_s=30.0
+    )
+    assert most["ttft_is_censored_lower_bound"] is True
+    # Nothing censored: no flag.
+    clean = summarize([ok() for _ in range(10)], SLO, 10.0)
+    assert clean["ttft_is_censored_lower_bound"] is False
+    assert clean["ttft_p95_is_censored_lower_bound"] is False
+
+
+def test_mixed_timeouts_censor_only_those_without_a_first_token() -> None:
+    records = (
+        [ok(ttft=0.5) for _ in range(8)]
+        + [timeout_with_ttft(0.9)]
+        + [timeout()]  # 10 records: 8 ok, 1 observed, 1 censored
+    )
+    s = summarize(records, SLO, 10.0, timeout_s=30.0)
+    # sorted TTFTs: 0.5 x8, 0.9, 30.0 -> p95 rank 8.55 interpolates 0.9..30
+    assert s["raw"]["ttft_p95_s"] == pytest.approx(0.9 + (30.0 - 0.9) * 0.55)
+    assert s["ttft_p95_is_censored_lower_bound"] is True
+
+
+def test_completed_only_population_has_no_ttft_censoring_flag() -> None:
+    records = [ok() for _ in range(90)] + [timeout() for _ in range(10)]
+    s = summarize(records, SLO, 10.0, population="completed_only")
+    assert s["ttft_p95_is_censored_lower_bound"] is False
+    assert s["ttft_is_censored_lower_bound"] is False
+
+
+# S8: the fields that explain a failure survive the record and the JSONL
+
+
+def test_failure_fields_round_trip_through_json_and_default_to_omitted() -> None:
+    plain = ok()
+    d = plain.to_json()
+    for key in (
+        "finish_reason",
+        "error_type",
+        "saw_done",
+        "continuous_usage",
+        "usage_reasoning_tokens",
+    ):
+        assert key not in d
+    rich = failed(
+        Outcome.UPSTREAM_TRUNCATED,
+        status=200,
+        finish_reason="stop",
+        error_type="upstream_truncated",
+        saw_done=True,
+        continuous_usage=True,
+        usage_reasoning_tokens=7,
+    )
+    d2 = rich.to_json()
+    assert d2["finish_reason"] == "stop"
+    assert d2["error_type"] == "upstream_truncated"
+    assert d2["saw_done"] is True
+    assert d2["continuous_usage"] is True
+    assert d2["usage_reasoning_tokens"] == 7
+    assert RequestRecord.from_json(d2) == rich
+    assert RequestRecord.from_json({}).finish_reason is None
+    assert RequestRecord.from_json({}).saw_done is False
+
+
+def test_from_stream_result_carries_the_failure_fields() -> None:
+    res = FakeStreamResult(
+        outcome=Outcome.LENGTH_TRUNCATED,
+        finish_reason="length",
+        error_type="finish_x",
+        saw_done=False,
+        continuous_usage=True,
+        usage_reasoning_tokens=11,
+    )
+    r = RequestRecord.from_stream_result(res, sent_at=0.0)
+    assert RequestRecord.from_stream_result(FakeStreamResult(), sent_at=0.0).saw_done is True
+    assert r.finish_reason == "length"
+    assert r.error_type == "finish_x"
+    assert r.saw_done is False
+    assert r.continuous_usage is True
+    assert r.usage_reasoning_tokens == 11
+    again = RequestRecord.from_json(r.to_json())
+    assert again == r
+
+
+# S9: say when the cost's token count includes client estimates
+
+
+def test_no_estimate_note_when_every_good_request_has_a_usage_count() -> None:
+    s = summarize([ok(usage_completion_tokens=256) for _ in range(10)], SLO, 10.0)
+    assert s["good_requests_without_usage"] == 0
+    assert s["good_requests_token_estimated"] == 0
+    assert "token_basis_note" not in s
+
+
+def test_good_requests_without_usage_are_counted_and_noted() -> None:
+    records = [ok(usage_completion_tokens=256) for _ in range(6)] + [ok() for _ in range(4)]
+    s = summarize(records, SLO, 10.0)
+    assert s["good_requests_without_usage"] == 4
+    assert s["good_requests_token_estimated"] == 4
+    note = s["token_basis_note"]
+    assert "includes estimates" in note
+    assert "4 of 10 good requests use the client" in note
+
+
+def test_only_good_requests_count_toward_the_estimate_counts() -> None:
+    records = [ok(usage_completion_tokens=5), ok(e2e=25.0), failed(Outcome.ERROR), timeout()]
+    s = summarize(records, SLO, 10.0, timeout_s=30.0)
+    assert s["good_requests_without_usage"] == 0
+    assert "token_basis_note" not in s
+
+
+def test_usage_missing_flag_counts_as_without_usage() -> None:
+    s = summarize([ok(usage_missing=True) for _ in range(3)], SLO, 10.0)
+    assert s["good_requests_without_usage"] == 3
+    assert "token_basis_note" in s
+
+
+def test_visible_basis_uses_usage_minus_reasoning_when_both_exist() -> None:
+    rec = ok(
+        tokens=10,
+        visible_tokens=7,
+        reasoning_tokens=3,
+        usage_completion_tokens=40,
+        usage_reasoning_tokens=30,
+    )
+    s = summarize([rec], SLO, 1.0)
+    assert s["raw"]["good_visible_tokens_per_s"] == pytest.approx(10.0)  # 40 - 30, not 7
+    assert s["raw"]["good_output_tokens_per_s"] == pytest.approx(40.0)
+
+
+def test_visible_basis_falls_back_to_the_client_visible_count() -> None:
+    no_reasoning_usage = ok(
+        tokens=10, visible_tokens=7, reasoning_tokens=3, usage_completion_tokens=40
+    )
+    no_completion_usage = ok(
+        tokens=10, visible_tokens=7, reasoning_tokens=3, usage_reasoning_tokens=30
+    )
+    for rec in (no_reasoning_usage, no_completion_usage):
+        assert summarize([rec], SLO, 1.0)["raw"]["good_visible_tokens_per_s"] == pytest.approx(7.0)
+
+
+def test_visible_usage_difference_never_goes_negative() -> None:
+    rec = ok(usage_completion_tokens=5, usage_reasoning_tokens=9)
+    assert summarize([rec], SLO, 1.0)["raw"]["good_visible_tokens_per_s"] == 0.0
+
+
+# NIT a: duplicate load values and non-finite rates
+
+
+def test_find_ceiling_rejects_duplicate_load_values() -> None:
+    with pytest.raises(ValueError, match=r"duplicate.*offered_concurrency.*2"):
+        find_ceiling([_pass_level(1), _pass_level(2), _fail_level(2)], SLO)
+
+
+def test_best_cost_point_rejects_duplicate_load_values() -> None:
+    with pytest.raises(ValueError, match="duplicate"):
+        best_cost_point([_pass_level(1), _pass_level(1)], SLO, usd_per_hour=36.0)
+
+
+def test_duplicate_check_uses_the_chosen_load_key() -> None:
+    a = {**_pass_level(1), "offered_rps": 3.0}
+    b = {**_pass_level(2), "offered_rps": 3.0}
+    assert find_ceiling([a, b], SLO)["ceiling"] == 2  # distinct concurrency: fine
+    with pytest.raises(ValueError, match="offered_rps"):
+        find_ceiling([a, b], SLO, load_key="offered_rps")
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_best_cost_point_skips_a_level_with_a_non_finite_rate(bad: float) -> None:
+    first = _pass_level(1)
+    first["raw"] = {**first["raw"], "good_output_tokens_per_s": bad}
+    first["good_output_tokens_per_s"] = bad
+    later = _pass_level(2)
+    best = best_cost_point([first, later], SLO, usd_per_hour=36.0)
+    assert best is not None
+    assert best["offered_concurrency"] == 2  # the bad level did not block the later one
+
+
+def test_cost_per_million_has_no_finite_cost_for_a_non_finite_rate() -> None:
+    assert cost_per_million(36.0, float("nan")) is None
+    assert cost_per_million(36.0, float("inf")) is None
+
+
+def test_each_ttft_flag_has_its_own_rank() -> None:
+    # 96 measured + 4 censored: the p95 rank (index 95) is measured, so only a lower rank lies
+    # below the censored tail; p99 is inside it.
+    s = summarize(
+        [ok() for _ in range(96)] + [timeout() for _ in range(4)], SLO, 10.0, timeout_s=30.0
+    )
+    assert s["ttft_p95_is_censored_lower_bound"] is False
+    assert s["ttft_is_censored_lower_bound"] is True
+    # 100 measured + 1 censored: the p99 rank is exactly the 100th measured value.
+    s = summarize([ok() for _ in range(100)] + [timeout()], SLO, 10.0, timeout_s=30.0)
+    assert s["ttft_p95_is_censored_lower_bound"] is False
+    assert s["ttft_is_censored_lower_bound"] is False
+
+
+def test_the_ttft_median_is_checked_on_its_own() -> None:
+    # A measured TTFT above the deadline sorts after the imputed ones (the client cannot produce
+    # this, but summarize takes any records), so a censored value can sit at the median while
+    # p95 and p99 are measured.
+    records = [ok(ttft=100.0)] + [timeout(), timeout()]
+    s = summarize(records, SLO, 10.0, timeout_s=30.0)
+    assert s["ttft_p95_is_censored_lower_bound"] is False
+    assert s["ttft_is_censored_lower_bound"] is True
+
+
+def test_the_estimate_note_appears_for_either_count_and_reads_exactly() -> None:
+    flagged = summarize([ok(usage_completion_tokens=5, usage_missing=True)], SLO, 10.0)
+    assert (flagged["good_requests_without_usage"], flagged["good_requests_token_estimated"]) == (
+        1,
+        0,
+    )
+    assert flagged["token_basis_note"] == (
+        "0 of 1 good requests use the client's token estimate and 1 lack an engine usage count, "
+        "so the primary cost token count includes estimates (one token per streamed delta, "
+        "which undercounts under MTP and so overstates cost)"
+    )

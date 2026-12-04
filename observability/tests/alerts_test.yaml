@@ -91,3 +91,56 @@ tests:
       - eval_time: 15m
         alertname: SuccessRateBelowSLO
         exp_alerts: []
+
+  # Low traffic, all ok: 0.5 req/s. Under the old clamp_min(denominator, 1) the ratio was the
+  # raw ok rate (0.5) and this paged. It must not fire now (issue #66).
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{identity="a", outcome="ok"}'
+        values: "0+30x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SuccessRateBelowSLO
+        exp_alerts: []
+
+  # Idle gateway: every series flat at zero. The old clamp gave 0 / 1 = 0 and paged after 5
+  # minutes. 0 / 0 is NaN now, and the volume guard is false too, so nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{identity="a", outcome="ok"}'
+        values: "0+0x30"
+      - series: 'gateway_requests_total{identity="a", outcome="truncated"}'
+        values: "0+0x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SuccessRateBelowSLO
+        exp_alerts: []
+
+  # Low but real traffic with failures: 0.5 req/s, a fifth of it truncated (success 0.80).
+  # Above the 0.1 req/s volume guard, so it fires: low volume is no excuse for a bad ratio.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{identity="a", outcome="ok"}'
+        values: "0+24x30"
+      - series: 'gateway_requests_total{identity="a", outcome="truncated"}'
+        values: "0+6x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SuccessRateBelowSLO
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Success rate below 99%"
+              description: "Under 99% of offered requests succeeded. Truncated streams, shed (429) requests, pool-timeout 503s and errors all count against the success rate; only unauthorized and per-tenant rate-limited requests are excluded. Sustained shedding pages by design, because it is an SLO miss (FACTS section 5). Check for a dying pool, whether fallback is engaging, and the shed, truncated and pool_timeout series on the goodput dashboard."
+
+  # Below the volume guard: 0.05 req/s, all failing. Too little traffic to judge a ratio, so
+  # the alert stays silent by design.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{identity="a", outcome="truncated"}'
+        values: "0+3x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SuccessRateBelowSLO
+        exp_alerts: []

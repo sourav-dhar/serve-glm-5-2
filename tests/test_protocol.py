@@ -7,6 +7,7 @@ Each fixture's expectations live in its ``.expected.json`` and were written by h
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -454,10 +455,15 @@ def test_unknown_finish_reason_is_an_error() -> None:
     assert r.error_type == "finish_content_filter"
 
 
-def test_stop_with_no_content_is_empty_unless_a_fixed_length_workload() -> None:
+def test_stop_with_no_content_is_empty_even_under_the_fixed_length_flag() -> None:
+    # FACTS section 5: the no-visible-answer exception is for finish length at the requested
+    # count only. A zero-token stop is empty with or without the flag, whether or not the
+    # requested count is known (this used to be ok under the flag: review finding B2).
     body = _stream(_frame({"role": "assistant"}), _frame({}, "stop"), DONE)
     assert _score(body).outcome is Outcome.EMPTY_VISIBLE_ANSWER
-    assert _score(body, expect_length_stop=True).outcome is Outcome.OK
+    assert _score(body, expect_length_stop=True).outcome is Outcome.EMPTY_VISIBLE_ANSWER
+    r = _score(body, expect_length_stop=True, requested_max_tokens=3)
+    assert r.outcome is Outcome.EMPTY_VISIBLE_ANSWER
 
 
 def test_tool_calls_finish_without_tool_deltas_is_empty() -> None:
@@ -479,9 +485,14 @@ def test_length_is_ok_only_when_a_length_stop_is_expected() -> None:
     )
 
 
-def test_length_without_usage_cannot_prove_a_short_stop() -> None:
+def test_length_without_usage_falls_back_to_the_client_token_count() -> None:
+    # No usage frame: the client's one-per-delta count (an estimate) stands in for it.
     body = _stream(_frame({"content": "a"}), _frame({}, "length"), DONE)
-    assert _score(body, expect_length_stop=True, requested_max_tokens=99).outcome is Outcome.OK
+    short = _score(body, expect_length_stop=True, requested_max_tokens=99)
+    assert short.usage_missing
+    assert short.outcome is Outcome.LENGTH_TRUNCATED
+    assert _score(body, expect_length_stop=True, requested_max_tokens=1).outcome is Outcome.OK
+    assert _score(body, expect_length_stop=True).outcome is Outcome.OK  # requested unknown
 
 
 def test_error_frame_beats_a_clean_looking_finish() -> None:
@@ -1112,3 +1123,265 @@ def test_cli_reads_sidecars_as_utf8_whatever_the_locale(
     monkeypatch.setattr(Path, "read_text", spy)
     assert protocol.main(["--replay", str(f)]) == 0
     assert encodings == ["utf-8"]  # the one sidecar that exists, read as UTF-8 on every platform
+
+
+# --------------------------------------------------------------------------------------------
+# review fixes: fixed-length stops (B2), error-frame shapes, the line-length cap
+
+
+def _usage(n: int) -> bytes:
+    return b'data: {"choices":[],"usage":{"completion_tokens":%d}}\n\n' % n
+
+
+@pytest.mark.parametrize("finish", ["stop", "tool_calls", "function_call"])
+def test_fixed_length_normal_finish_short_of_the_requested_count_is_length_truncated(
+    finish: str,
+) -> None:
+    body = _stream(_frame({"reasoning_content": "a"}), _frame({}, finish), _usage(2), DONE)
+    r = _score(body, expect_length_stop=True, requested_max_tokens=5)
+    assert r.outcome is Outcome.LENGTH_TRUNCATED  # the label is reused: stopped short of the length
+    assert r.error_type is None
+
+
+def test_fixed_length_stop_counts_client_tokens_when_usage_is_missing() -> None:
+    body = _stream(_frame({"content": "a"}), _frame({"content": "b"}), _frame({}, "stop"), DONE)
+    assert _score(body, expect_length_stop=True, requested_max_tokens=2).outcome is Outcome.OK
+    assert (
+        _score(body, expect_length_stop=True, requested_max_tokens=3).outcome
+        is Outcome.LENGTH_TRUNCATED
+    )
+
+
+def test_fixed_length_stop_prefers_the_usage_count_over_the_client_count() -> None:
+    # Under MTP the client undercounts: 1 delta, 4 tokens by usage. Usage decides.
+    body = _stream(_frame({"content": "abcd"}), _frame({}, "stop"), _usage(4), DONE)
+    assert _score(body, expect_length_stop=True, requested_max_tokens=4).outcome is Outcome.OK
+
+
+def test_fixed_length_stop_at_or_above_the_requested_count_is_ok_without_visible_text() -> None:
+    body = _stream(_frame({"reasoning_content": "ab"}), _frame({}, "stop"), _usage(3), DONE)
+    r = _score(body, expect_length_stop=True, requested_max_tokens=3)
+    assert r.visible_tokens == 0
+    assert r.outcome is Outcome.OK
+    assert _score(body, expect_length_stop=True, requested_max_tokens=2).outcome is Outcome.OK
+
+
+def test_fixed_length_stop_with_zero_usage_tokens_is_empty_not_short() -> None:
+    body = _stream(_frame({}, "stop"), _usage(0), DONE)
+    r = _score(body, expect_length_stop=True, requested_max_tokens=3)
+    assert r.outcome is Outcome.EMPTY_VISIBLE_ANSWER
+
+
+def test_fixed_length_stop_with_unknown_requested_needs_visible_tokens() -> None:
+    reasoning_only = _stream(_frame({"reasoning_content": "a"}), _frame({}, "stop"), DONE)
+    r = _score(reasoning_only, expect_length_stop=True)
+    assert r.outcome is Outcome.EMPTY_VISIBLE_ANSWER
+    visible = _stream(_frame({"content": "a"}), _frame({}, "stop"), DONE)
+    assert _score(visible, expect_length_stop=True).outcome is Outcome.OK
+
+
+def test_without_the_flag_requested_tokens_do_not_change_a_stop() -> None:
+    body = _stream(_frame({"content": "a"}), _frame({}, "stop"), DONE)
+    assert _score(body, requested_max_tokens=99).outcome is Outcome.OK
+
+
+@pytest.mark.parametrize("value", [False, "", None, {}, 0])
+def test_falsy_error_values_are_not_errors(value: Any) -> None:
+    body = _stream(
+        b"data: " + json.dumps({"error": value}).encode() + b"\n\n",
+        _frame({"content": "a"}),
+        _frame({}, "stop"),
+        DONE,
+    )
+    r = _score(body)
+    assert r.outcome is Outcome.OK
+    assert r.error_type is None
+
+
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [("boom", "error"), ({"message": "m"}, "error"), ({"type": "oops"}, "oops")],
+)
+def test_non_empty_error_values_are_errors(value: Any, want: str) -> None:
+    r = _score(b"data: " + json.dumps({"error": value}).encode() + b"\n\n" + DONE)
+    assert r.outcome is Outcome.ERROR
+    assert r.error_type == want
+
+
+def test_unwrapped_vllm_error_object_is_an_error_with_its_type() -> None:
+    frame = b'data: {"object":"error","message":"m","type":"InternalServerError","code":500}\n\n'
+    r = _score(_stream(_frame({"content": "a"}), frame))
+    assert r.outcome is Outcome.ERROR
+    assert r.error_type == "InternalServerError"
+
+
+def test_unwrapped_error_object_without_a_type_is_a_generic_error() -> None:
+    r = _score(b'data: {"object":"error","message":"m"}\n\n')
+    assert (r.outcome, r.error_type) == (Outcome.ERROR, "error")
+
+
+def test_a_wrapped_error_takes_precedence_over_the_unwrapped_type() -> None:
+    r = _score(b'data: {"object":"error","type":"outer","error":{"type":"inner"}}\n\n')
+    assert r.error_type == "inner"
+
+
+def test_object_error_is_matched_exactly() -> None:
+    r = _score(_stream(b'data: {"object":"chat.completion.chunk","type":"x"}\n\n', DONE))
+    assert r.outcome is Outcome.UPSTREAM_TRUNCATED  # no finish reason, and no error
+
+
+# -- the pending-line cap and the scan offset
+
+
+def _feed_all(
+    data: bytes, *, chunk: int, cap: int, **kw: Any
+) -> tuple[StreamResult, int, StreamParser]:
+    p = StreamParser(started_at=0.0, max_line_bytes=cap, **kw)
+    biggest = 0
+    for i in range(0, len(data), chunk):
+        p.feed(data[i : i + chunk], 0.5)
+        biggest = max(biggest, len(p._buf))
+    return p.finish(1.0), biggest, p
+
+
+def test_a_newline_free_body_is_bounded_and_counted_once() -> None:
+    cap = 1 << 20
+    chunk = 1024
+    body = b"x" * (5 << 20)
+    start = time.perf_counter()
+    r, biggest, _ = _feed_all(body, chunk=chunk, cap=cap)
+    elapsed = time.perf_counter() - start
+    assert biggest <= cap  # after each feed's drain, the pending line is never above the cap
+    assert r.n_malformed_frames == 1
+    assert r.outcome is Outcome.UPSTREAM_TRUNCATED
+    assert elapsed < 5.0  # linear: re-scanning from offset 0 on every feed would not be
+
+
+def test_the_default_cap_is_one_mebibyte() -> None:
+    assert protocol.MAX_LINE_BYTES == 1 << 20
+    p = StreamParser(started_at=0.0)
+    p.feed(b"x" * ((1 << 20) + 1), 0.1)
+    assert len(p._buf) == 0
+    assert p.finish(0.2).n_malformed_frames == 1
+    q = StreamParser(started_at=0.0)
+    q.feed(b"x" * (1 << 20), 0.1)  # exactly the cap is still pending, not yet malformed
+    assert len(q._buf) == 1 << 20
+    assert q.finish(0.2).n_malformed_frames == 1  # an unterminated junk line, scored at the end
+
+
+def test_after_an_over_long_line_the_parser_resynchronises_at_the_next_terminator() -> None:
+    cap = 200
+    junk = b"data: " + b"y" * 500
+    good = _stream(_frame({"content": "a"}), _frame({}, "stop"), DONE)
+    for chunk in (1, 7, 50, 10_000):
+        r, biggest, _ = _feed_all(junk + b"\n" + good, chunk=chunk, cap=cap)
+        assert r.n_malformed_frames == 1, chunk
+        assert r.outcome is Outcome.OK, chunk
+        assert r.client_tokens == 1, chunk
+        assert biggest <= cap, chunk
+
+
+def test_over_long_line_independent_of_chunking_for_terminated_and_final_lines() -> None:
+    cap = 32
+    over = b"z" * 40
+    for body in (over + b"\n", over, b"data: [DONE]\n" + over, over + b"\r\n" + over):
+        whole = _feed_all(body, chunk=len(body), cap=cap)[0]
+        for chunk in (1, 3, 31, 33):
+            assert _feed_all(body, chunk=chunk, cap=cap)[0] == whole, (body, chunk)
+
+
+def test_a_line_exactly_at_the_cap_is_parsed() -> None:
+    line = b"data: " + b"1" * 10  # 16 bytes, valid JSON number: counts as non-object -> malformed
+    r, _, _ = _feed_all(line + b"\n", chunk=4, cap=len(line))
+    assert r.n_malformed_frames == 1  # malformed as JSON, not as over-long: nothing is skipped
+    ok = _frame({"content": "a"}).rstrip(b"\n")
+    r2, _, _ = _feed_all(ok + b"\n" + DONE, chunk=5, cap=len(ok))
+    assert r2.client_tokens == 1
+    assert r2.n_malformed_frames == 0
+    r3, _, _ = _feed_all(ok + b"\n" + DONE, chunk=5, cap=len(ok) - 1)
+    assert r3.client_tokens == 0
+    assert r3.n_malformed_frames == 1
+
+
+def test_scan_offset_is_carried_across_feeds() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(b"data: {", 0.1)
+    p.feed(b'"choices":', 0.2)
+    assert p._scan == len(p._buf)  # the pending line is not re-scanned from offset 0
+    p.feed(b'[{"index":0,"delta":{"content":"a"}}]}\n', 0.3)
+    assert p._scan == 0 and len(p._buf) == 0
+    assert p.finish(0.4).client_tokens == 1
+
+
+def test_a_cr_lf_pair_split_across_chunks_is_one_boundary() -> None:
+    a = _frame({"content": "a"}).rstrip(b"\n")
+    for cut in range(1, len(a) + 3):
+        data = a + b"\r\n\r\n" + DONE
+        p = StreamParser(started_at=0.0)
+        p.feed(data[:cut], 0.1)
+        p.feed(data[cut:], 0.2)
+        r = p.finish(0.3)
+        assert r.client_tokens == 1 and r.n_malformed_frames == 0, cut
+
+
+def test_data_after_done_is_dropped_without_buffering() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(DONE + b"junk-without-newline", 0.1)
+    assert len(p._buf) == 0
+    p.feed(b"more", 0.2)
+    assert len(p._buf) == 0
+
+
+def test_finish_can_declare_a_timeout_the_deadline_did_not_see() -> None:
+    # A read stall: the transport gave up before any whole-request deadline. The elapsed time is
+    # the real one, and what arrived before the stall is kept.
+    p = StreamParser(started_at=1.0, deadline_s=60.0)
+    p.feed(_frame({"content": "a"}), 1.5)
+    r = p.finish(3.0, timed_out=True)
+    assert r.outcome is Outcome.TIMEOUT
+    assert r.elapsed_s == pytest.approx(2.0)
+    assert r.ttft_first_s == pytest.approx(0.5)
+    assert r.client_tokens == 1
+    assert p.finish(9.0) is r  # idempotent
+
+
+def test_a_declared_timeout_does_not_drain_a_pending_partial_line() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(_frame({"content": "a"}).rstrip(b"\n"), 0.1)  # unterminated: not yet a frame
+    r = p.finish(0.5, timed_out=True)
+    assert r.outcome is Outcome.TIMEOUT
+    assert r.client_tokens == 0
+
+
+def test_a_declared_timeout_after_done_is_ignored() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(_stream(_frame({"content": "a"}), _frame({}, "stop"), DONE), 0.1)
+    assert p.finish(0.2, timed_out=True).outcome is Outcome.OK
+
+
+def test_a_stream_may_start_with_a_blank_line() -> None:
+    body = b"\n" + _stream(_frame({"content": "a"}), _frame({}, "stop"), DONE)
+    r = _score(body)
+    assert r.n_malformed_frames == 0
+    assert r.client_tokens == 1
+    assert r.outcome is Outcome.OK
+
+
+def test_a_one_byte_unterminated_last_line_is_counted() -> None:
+    p = StreamParser(started_at=0.0)
+    p.feed(b"x", 0.1)
+    assert p.finish(0.2).n_malformed_frames == 1
+    q = StreamParser(started_at=0.0)
+    assert q.finish(0.2).n_malformed_frames == 0  # nothing fed, nothing counted
+
+
+def test_the_buffer_is_emptied_once_an_over_long_line_is_being_skipped() -> None:
+    p = StreamParser(started_at=0.0, max_line_bytes=8)
+    p.feed(b"y" * 20, 0.1)
+    assert len(p._buf) == 0 and p._scan == 0
+    p.feed(b"y" * 20, 0.2)  # still the same line: dropped, not counted again
+    assert len(p._buf) == 0
+    assert p._skipping is True
+    p.feed(b"\n", 0.3)
+    assert p._skipping is False
+    assert p.finish(0.4).n_malformed_frames == 1

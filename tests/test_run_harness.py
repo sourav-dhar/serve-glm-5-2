@@ -176,3 +176,29 @@ def test_best_cost_point_says_none_when_no_level_passes(
     assert run_harness.main(argv(tmp_path, "--usd-per-hour", "10")) == 0  # length stops: misses
     assert "best-cost point: none" in capsys.readouterr().out
     assert json.loads((tmp_path / "summary.json").read_text())["best_cost"] is None
+
+
+def test_the_summary_records_the_slo_it_was_scored_under_and_the_analysis_reads_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from analysis import ceiling
+
+    assert run_harness.main(argv(tmp_path, *FIXED)) == 0
+    slo = json.loads((tmp_path / "summary.json").read_text())["meta"]["slo"]
+    assert slo == {
+        "prompt_tokens": 512,
+        "output_tokens": 256,
+        "ttft_p95_ms": 2000.0,
+        "e2e_p99_s": 20.0,
+        "success_rate": 0.99,
+        "goodput_fraction": 0.95,
+    }
+    capsys.readouterr()
+    assert ceiling.main(["--report", str(tmp_path / "summary.json")]) == 0  # no --slo needed
+    assert "scored under the SLO recorded in the report" in capsys.readouterr().out
+
+
+def test_every_record_line_keeps_what_explains_its_outcome(tmp_path: Path) -> None:
+    assert run_harness.main(argv(tmp_path, *FIXED)) == 0
+    rows = read_jsonl(tmp_path / "records-c1.jsonl")
+    assert rows and all(r["finish_reason"] == "length" and r["saw_done"] is True for r in rows)

@@ -199,7 +199,7 @@ def test_pre_first_token_upstream_error_is_still_a_clean_502(
 # --- client disconnect ---------------------------------------------------------------
 
 
-async def _call_asgi_and_disconnect(app: Any, *, after_chunks: int) -> None:
+async def _call_asgi_and_disconnect(app: Any, *, after_chunks: int, timeout: float = 5) -> None:
     """Drive the ASGI app by hand: read ``after_chunks`` body chunks, then disconnect."""
     body = json.dumps(BODY).encode()
     sent_request = False
@@ -239,7 +239,7 @@ async def _call_asgi_and_disconnect(app: Any, *, after_chunks: int) -> None:
         "client": ("127.0.0.1", 1234),
         "server": ("gateway", 80),
     }
-    await asyncio.wait_for(app(scope, receive, send), timeout=5)
+    await asyncio.wait_for(app(scope, receive, send), timeout=timeout)
 
 
 async def test_client_disconnect_records_nothing_and_releases_the_slot(
@@ -355,7 +355,6 @@ def _pool_timeout_client(calls: list[str]) -> httpx.AsyncClient:
 
 def test_pool_exhausted_is_not_an_upstream_error() -> None:
     assert not issubclass(PoolExhausted, UpstreamError)
-    assert not any(issubclass(httpx.PoolTimeout, t) for t in fallback._TRANSPORT_ERRORS)
 
 
 async def test_stream_chat_pool_timeout_raises_pool_exhausted_without_failover() -> None:
@@ -543,3 +542,401 @@ async def test_functions_close_a_client_they_created_themselves(
     assert out == HELLO + DONE
     await fallback.complete_chat({"messages": []}, **kwargs)
     assert len(made) == 2 and all(c.is_closed for c in made)
+
+
+# --- B1: in-stream error frames and non-clean finish reasons --------------------------------
+
+ERROR_FRAME = b'data: {"error": {"message": "engine died", "type": "InternalServerError"}}\n\n'
+
+
+def _finish(reason: str | None) -> bytes:
+    value = "null" if reason is None else json.dumps(reason)
+    return b'data: {"choices":[{"index":0,"delta":{},"finish_reason":' + value.encode() + b"}]}\n\n"
+
+
+def test_error_frame_then_done_is_truncated_without_a_second_error_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """vLLM sends an error frame then [DONE] when it fails mid-stream: not a success."""
+    resp, d = _post_stream(monkeypatch, [ROLE, HELLO, ERROR_FRAME, DONE])
+    assert resp.status_code == 200
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    assert resp.content == ROLE + HELLO + ERROR_FRAME + DONE
+    assert b"upstream_truncated" not in resp.content
+
+
+@pytest.mark.parametrize("reason", ["abort", "content_filter", "error"])
+def test_non_clean_finish_reason_then_done_is_truncated_and_gets_the_gateway_frame(
+    monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    resp, d = _post_stream(monkeypatch, [ROLE, HELLO, _finish(reason), DONE])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    assert resp.content.endswith(DONE + TRUNC_FRAME)
+
+
+@pytest.mark.parametrize("reason", ["stop", "tool_calls", "function_call", "length"])
+def test_clean_finish_reasons_are_ok(monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
+    """``length`` stays ok at the gateway: it cannot know whether the client expected it."""
+    resp, d = _post_stream(monkeypatch, [ROLE, HELLO, _finish(reason), DONE])
+    assert d == {"ok": 1, "truncated": 0, "error": 0}
+    assert b"upstream_truncated" not in resp.content
+
+
+def test_null_finish_reason_on_every_delta_is_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    null_frame = b'data: {"choices":[{"index":0,"delta":{"content":"x"},"finish_reason":null}]}\n\n'
+    resp, d = _post_stream(monkeypatch, [null_frame, null_frame, _finish("stop"), DONE])
+    assert d == {"ok": 1, "truncated": 0, "error": 0}
+
+
+def test_error_frame_split_across_chunks_is_still_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    for split in (5, 12, len(ERROR_FRAME) // 2, len(ERROR_FRAME) - 3):
+        resp, d = _post_stream(monkeypatch, [ROLE, ERROR_FRAME[:split], ERROR_FRAME[split:], DONE])
+        assert d == {"ok": 0, "truncated": 1, "error": 0}, split
+        assert b"upstream_truncated" not in resp.content
+
+
+def test_abort_finish_split_across_chunks_is_still_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    frame = _finish("abort")
+    resp, d = _post_stream(monkeypatch, [ROLE, frame[:30], frame[30:60], frame[60:], DONE])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+
+
+def test_error_text_inside_content_is_not_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    quoted = b'data: {"choices":[{"index":0,"delta":{"content":"\\"error\\""}}]}\n\n'
+    quoted2 = b'data: {"choices":[{"index":0,"delta":{"content":"\\"error\\": {\\"a\\": 1}"}}]}\n\n'
+    finish_text = (
+        b'data: {"choices":[{"index":0,"delta":{"content":"\\"finish_reason\\": \\"abort\\""}}]}'
+        b"\n\n"
+    )
+    resp, d = _post_stream(monkeypatch, [ROLE, quoted, quoted2, finish_text, DONE])
+    assert d == {"ok": 1, "truncated": 0, "error": 0}
+
+
+@pytest.mark.parametrize("value", ["false", '""', "null", "{}", "0", "[]"])
+def test_falsy_error_values_are_not_errors(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    frame = b'data: {"error": ' + value.encode() + b', "choices":[{"delta":{"content":"x"}}]}\n\n'
+    resp, d = _post_stream(monkeypatch, [ROLE, frame, DONE])
+    assert d == {"ok": 1, "truncated": 0, "error": 0}
+
+
+@pytest.mark.parametrize("value", ['"boom"', '{"message": "x"}', "true"])
+def test_truthy_error_values_are_errors(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    frame = b'data: {"error": ' + value.encode() + b"}\n\n"
+    resp, d = _post_stream(monkeypatch, [ROLE, frame, DONE])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+
+
+def test_only_choice_zero_finish_reason_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    other = (
+        b'data: {"choices":[{"index":1,"finish_reason":"abort"},'
+        b'{"index":0,"finish_reason":"stop"}]}\n\n'
+    )
+    resp, d = _post_stream(monkeypatch, [ROLE, other, DONE])
+    assert d == {"ok": 1, "truncated": 0, "error": 0}
+
+
+def test_error_frame_without_done_gets_no_second_error_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resp, d = _post_stream(monkeypatch, [ROLE, ERROR_FRAME])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    assert resp.content == ROLE + ERROR_FRAME
+
+
+def test_unterminated_final_error_frame_is_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    resp, d = _post_stream(monkeypatch, [ROLE, ERROR_FRAME.rstrip(b"\n")])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    assert b"upstream_truncated" not in resp.content
+
+
+def test_late_transport_error_after_clean_done_stays_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    resp, d = _post_stream(
+        monkeypatch, [ROLE, _finish("stop"), DONE], then_raise=UpstreamError("late")
+    )
+    assert d == {"ok": 1, "truncated": 0, "error": 0}
+
+
+def test_error_frame_then_done_then_transport_error_is_truncated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resp, d = _post_stream(monkeypatch, [ROLE, ERROR_FRAME, DONE], then_raise=UpstreamError("late"))
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    assert resp.content == ROLE + ERROR_FRAME + DONE
+
+
+def test_overlong_line_is_skipped_not_parsed_and_does_not_break_tracking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    big = b'data: {"error": "' + b"x" * (200 * 1024) + b'"}\n\n'  # over the 64 KiB cap
+    resp, d = _post_stream(monkeypatch, [ROLE, big[:70000], big[70000:], HELLO, DONE])
+    assert d == {"ok": 1, "truncated": 0, "error": 0}
+
+
+def test_tracker_hot_path_only_parses_lines_that_could_matter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[bytes] = []
+    real = json.loads
+
+    def spy(s: Any, *a: Any, **k: Any) -> Any:
+        calls.append(s)
+        return real(s, *a, **k)
+
+    monkeypatch.setattr(json, "loads", spy)
+    tracker = gateway_app.DoneTracker()
+    for frame in (ROLE, HELLO, WORLD, _finish(None), DONE):
+        tracker.feed(frame)
+    tracker.close()
+    assert calls == [] and tracker.seen
+    tracker.feed(b"")  # no-op after the marker
+    t2 = gateway_app.DoneTracker()
+    t2.feed(ERROR_FRAME)
+    t2.close()
+    assert len(calls) == 1 and t2.error_frame
+
+
+# --- S3: the gateway frame must not merge into a half-sent upstream frame -------------------
+
+
+def test_truncated_frame_after_a_mid_frame_cut_parses_as_one_error_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from harness.protocol import StreamParser
+
+    partial = b'data: {"choices":[{"index":0,"delta":{"content":" wor'
+    resp, d = _post_stream(monkeypatch, [ROLE, HELLO, partial])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    parser = StreamParser(started_at=0.0)
+    parser.feed(resp.content, 1.0)
+    result = parser.finish(1.0, eof=True)
+    assert result.error_type == "upstream_truncated"
+    # The cut frame is the one unparseable line; the gateway frame is not merged into it.
+    assert result.n_malformed_frames == 1
+    assert resp.content.endswith(b"\n\n" + TRUNC_FRAME)
+    assert resp.content.count(b"upstream_truncated") == 1
+
+
+@pytest.mark.parametrize(
+    ("tail", "terminator"),
+    [
+        (b'data: {"a":1}\n\n', b""),  # event already terminated
+        (b'data: {"a":1}\r\n\r\n', b""),
+        (b'data: {"a":1}\n', b"\n"),  # one newline short of a blank line
+        (b'data: {"a":1}\r\n', b"\n"),
+        (b'data: {"a":1}', b"\n\n"),  # cut mid-line
+    ],
+)
+def test_truncated_frame_gets_only_the_missing_terminator(
+    monkeypatch: pytest.MonkeyPatch, tail: bytes, terminator: bytes
+) -> None:
+    resp, _ = _post_stream(monkeypatch, [tail])
+    assert resp.content == tail + terminator + TRUNC_FRAME
+
+
+# --- S4: every httpx transport failure is an upstream failure, and no slot leaks -------------
+
+
+def _flaky_client(make: Callable[[httpx.Request], Exception]) -> httpx.AsyncClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise make(request)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+_NON_POOL_ERRORS: list[Callable[[httpx.Request], Exception]] = [
+    lambda r: httpx.WriteTimeout("slow write", request=r),
+    lambda r: httpx.WriteError("broken pipe", request=r),
+    lambda r: httpx.LocalProtocolError("bad request line"),
+    lambda r: httpx.CloseError("close failed", request=r),
+    lambda r: httpx.DecodingError("bad gzip", request=r),
+    lambda r: httpx.UnsupportedProtocol("no scheme", request=r),
+]
+
+
+@pytest.mark.parametrize("make", _NON_POOL_ERRORS)
+async def test_stream_chat_turns_any_transport_failure_into_upstream_error(
+    make: Callable[[httpx.Request], Exception],
+) -> None:
+    async with _flaky_client(make) as client:
+        with pytest.raises(UpstreamError):
+            async for _ in fallback.stream_chat(
+                {"messages": []},
+                upstreams=UPSTREAMS[:1],
+                policy=RetryPolicy(max_retries=0),
+                timeout=httpx.Timeout(5.0),
+                client=client,
+            ):
+                pass
+
+
+@pytest.mark.parametrize("make", _NON_POOL_ERRORS)
+async def test_complete_chat_turns_any_transport_failure_into_upstream_error(
+    make: Callable[[httpx.Request], Exception],
+) -> None:
+    async with _flaky_client(make) as client:
+        with pytest.raises(UpstreamError):
+            await fallback.complete_chat(
+                {"messages": []},
+                upstreams=UPSTREAMS[:1],
+                policy=RetryPolicy(max_retries=0),
+                timeout=httpx.Timeout(5.0),
+                client=client,
+            )
+
+
+def test_transport_errors_cover_the_write_side_too() -> None:
+    # PoolTimeout is a TransportError as well; it stays a PoolExhausted because every except
+    # chain tests it first (test_stream_chat_pool_timeout_raises_pool_exhausted_without_failover
+    # and its complete_chat twin pin that ordering).
+    for exc in (
+        httpx.WriteTimeout,
+        httpx.WriteError,
+        httpx.LocalProtocolError,
+        httpx.DecodingError,
+    ):
+        assert issubclass(exc, fallback._TRANSPORT_ERRORS)
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_app_write_timeout_before_the_first_chunk_is_a_clean_502_and_frees_the_slot(
+    stream: bool,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.WriteTimeout("slow write", request=request)
+
+    before = _count("error")
+    app = create_app(_config(max_inflight=1, max_queue=0, max_retries=0))
+    with TestClient(app) as client:
+        client.app.state.client = httpx.AsyncClient(  # type: ignore[attr-defined]
+            transport=httpx.MockTransport(handler)
+        )
+        resp = client.post("/v1/chat/completions", json={**BODY, "stream": stream}, headers=HEADERS)
+        assert app.state.controller.stats.inflight == 0
+    assert resp.status_code == 502
+    assert resp.json()["error"]["type"] == "upstream_error"
+    assert _count("error") - before == 1
+
+
+class _BrokenBody(httpx.AsyncByteStream):
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield ROLE + HELLO
+        raise self._exc
+
+
+def test_app_mid_relay_write_error_is_truncated_with_a_frame_and_frees_the_slot() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, stream=_BrokenBody(httpx.WriteError("broken pipe", request=request))
+        )
+
+    before = {o: _count(o) for o in ("ok", "truncated", "error")}
+    app = create_app(_config(max_inflight=1, max_queue=0, max_retries=0))
+    with TestClient(app) as client:
+        client.app.state.client = httpx.AsyncClient(  # type: ignore[attr-defined]
+            transport=httpx.MockTransport(handler)
+        )
+        resp = client.post("/v1/chat/completions", json=BODY, headers=HEADERS)
+        assert app.state.controller.stats.inflight == 0
+    assert resp.status_code == 200 and resp.content.endswith(TRUNC_FRAME)
+    assert {o: _count(o) - before[o] for o in before} == {"ok": 0, "truncated": 1, "error": 0}
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_app_unexpected_exception_before_the_first_chunk_is_a_500_and_frees_the_slot(
+    monkeypatch: pytest.MonkeyPatch, stream: bool
+) -> None:
+    async def boom(body: Any, **kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(fallback, "stream_chat", _raising_stream(RuntimeError("bug")))
+    monkeypatch.setattr(fallback, "complete_chat", boom)
+    before = _count("error")
+    app = create_app(_config(max_inflight=1, max_queue=0))
+    with TestClient(app) as client:
+        resp = client.post("/v1/chat/completions", json={**BODY, "stream": stream}, headers=HEADERS)
+        assert app.state.controller.stats.inflight == 0
+        resp2 = client.post(
+            "/v1/chat/completions", json={**BODY, "stream": stream}, headers=HEADERS
+        )
+    assert resp.status_code == 500 and resp2.status_code == 500
+    assert resp.json()["error"]["type"] == "internal_error"
+    assert _count("error") - before == 2
+
+
+def test_app_unexpected_exception_mid_relay_is_truncated(monkeypatch: pytest.MonkeyPatch) -> None:
+    resp, d = _post_stream(monkeypatch, [ROLE, HELLO], then_raise=RuntimeError("bug"))
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    assert resp.content.endswith(TRUNC_FRAME)
+
+
+async def test_cancel_while_priming_records_nothing_and_releases_the_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def hang(
+        body: Any, *, upstreams: Any, policy: Any, timeout: Any, client: Any
+    ) -> AsyncIterator[bytes]:
+        await asyncio.sleep(30)
+        yield ROLE
+
+    monkeypatch.setattr(fallback, "stream_chat", hang)
+    app = create_app(_config(max_inflight=2, max_queue=0))
+    before = {o: _count(o) for o in ("ok", "truncated", "error")}
+    async with app.router.lifespan_context(app):
+        with pytest.raises(asyncio.TimeoutError):
+            await _call_asgi_and_disconnect(app, after_chunks=1, timeout=0.3)
+        assert app.state.controller.stats.inflight == 0, "admission slot leaked"
+    assert {o: _count(o) for o in before} == before
+
+
+# --- NIT 2: pool settings are validated, and the pool wait is short -------------------------
+
+
+def test_pool_smaller_than_max_inflight_is_rejected() -> None:
+    with pytest.raises(ValueError, match="GATEWAY_MAX_CONNECTIONS"):
+        Config(max_inflight=64, max_connections=10)
+
+
+def test_pool_size_below_one_is_rejected() -> None:
+    with pytest.raises(ValueError, match="GATEWAY_MAX_CONNECTIONS"):
+        Config(max_inflight=0, max_connections=0)
+
+
+def test_pool_equal_to_max_inflight_is_accepted() -> None:
+    assert Config(max_inflight=64, max_connections=64).pool_max_connections == 64
+
+
+def test_pool_validation_applies_to_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GATEWAY_MAX_INFLIGHT", "100")
+    monkeypatch.setenv("GATEWAY_MAX_CONNECTIONS", "50")
+    with pytest.raises(ValueError, match="GATEWAY_MAX_INFLIGHT"):
+        load_config()
+
+
+def test_pool_timeout_is_short_and_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Config().pool_timeout == 5.0
+    app = create_app(_config(pool_timeout=2.5, request_timeout=120.0, connect_timeout=4.0))
+    timeout = app.state.timeout
+    assert timeout.pool == 2.5
+    assert timeout.read == 120.0 and timeout.connect == 4.0
+    monkeypatch.setenv("GATEWAY_POOL_TIMEOUT", "1.5")
+    assert load_config().pool_timeout == 1.5
+
+
+def test_tracker_tolerates_garbage_and_odd_shapes_and_crlf_split_across_chunks() -> None:
+    tracker = gateway_app.DoneTracker()
+    for line in (
+        b'data: {"error": not json}\n',  # looks like an error, is not JSON: ignored
+        b'data: ["error"]\n',  # JSON but not an object: ignored
+        b'data: {"choices": "finish_reason"}\n',  # choices is not a list
+        b'data: {"choices": ["x"], "finish_reason": "abort"}\n',  # choice is not an object
+        b'data: {"choices": [{"index": 0, "finish_reason": "stop"}]}\n',
+    ):
+        tracker.feed(line)
+    tracker.feed(b'data: {"choices": [{"finish_reason": "abort"}]}\r')
+    tracker.feed(b"\n")  # the \n of a \r\n split across two chunks, not a second line
+    tracker.feed(b"data: [DONE]\r\n\r\n")
+    assert tracker.seen and tracker.error_frame is False
+    assert tracker.bad_finish == "abort" and not tracker.clean

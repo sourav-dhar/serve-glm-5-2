@@ -165,3 +165,179 @@ def test_sustainable_good_rate_is_gone() -> None:
     from analysis import cost_per_goodput
 
     assert not hasattr(cost_per_goodput, "sustainable_good_rate")
+
+
+# ---- review fixes: score under the SLO the report was scored under (S10), CALC label (S11) -----
+
+SLO_FILE = str(REPO / "loadtest/slo.yaml")
+DEFAULT_TARGETS = {
+    "ttft_p95_ms": 2000.0,
+    "e2e_p99_s": 20.0,
+    "success_rate": 0.99,
+    "goodput_fraction": 0.95,
+}
+
+
+def _with_raw(level: dict[str, Any]) -> dict[str, Any]:
+    level = dict(level)
+    level["raw"] = {
+        "ttft_p95_s": level["ttft_p95_ms"] / 1000.0,
+        "e2e_p99_s": level["e2e_p99_s"],
+        "success_rate": level["success_rate"],
+        "goodput_fraction": level["goodput_fraction"],
+        "good_output_tokens_per_s": level["good_output_tokens_per_s"],
+        "good_visible_tokens_per_s": level["good_visible_tokens_per_s"],
+    }
+    return level
+
+
+def _write_meta(tmp_path: Path, levels: list[dict[str, Any]], slo: dict[str, float] | None) -> Path:
+    path = tmp_path / "summary.json"
+    data: dict[str, Any] = {"levels": levels}
+    if slo is not None:
+        data["meta"] = {"slo": slo}
+    path.write_text(json.dumps(data))
+    return path
+
+
+# Goodput 0.6 passes a 0.5 target and fails the default 0.95 one.
+LOOSE = {**DEFAULT_TARGETS, "goodput_fraction": 0.5, "success_rate": 0.5}
+
+
+def _mid_level(load: int) -> dict[str, Any]:
+    lv = _level(load, passing=True, good_tps=100)
+    lv["goodput_fraction"] = 0.6
+    lv["success_rate"] = 0.6
+    return _with_raw(lv)
+
+
+def test_the_report_is_scored_under_its_own_slo_when_slo_is_not_passed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report = _write_meta(tmp_path, [_mid_level(1), _mid_level(2)], LOOSE)
+    ceiling.main(["--report", str(report), "--usd-per-hour", "36"])
+    out = capsys.readouterr().out
+    assert "goodput target: 50%" in out
+    assert "contiguous full-SLO ceiling: 2" in out
+    assert "scored under the SLO recorded in the report" in out
+
+
+def test_the_default_file_is_used_when_the_report_has_no_slo(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report = _write_meta(tmp_path, [_mid_level(1)], None)
+    ceiling.main(["--report", str(report)])
+    out = capsys.readouterr().out
+    assert "goodput target: 95%" in out
+    assert "contiguous full-SLO ceiling: none" in out
+    assert "loadtest/slo.yaml" in out
+
+
+def test_a_conflicting_slo_flag_is_refused_naming_the_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NODE_USD_PER_HOUR", "36")
+    report = _write_meta(tmp_path, [_mid_level(1)], LOOSE)
+    with pytest.raises(SystemExit) as exc:
+        ceiling.main(["--report", str(report), "--slo", SLO_FILE])
+    msg = str(exc.value)
+    assert "goodput_fraction" in msg and "success_rate" in msg
+    assert "ttft_p95_ms" not in msg  # only the keys that differ
+    with pytest.raises(SystemExit, match="goodput_fraction"):
+        cost_main(["--report", str(report), "--slo", SLO_FILE])
+
+
+def test_a_matching_slo_flag_is_accepted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lv = _with_raw(_level(1, passing=True, good_tps=100))
+    report = _write_meta(tmp_path, [lv], DEFAULT_TARGETS)
+    assert ceiling.main(["--report", str(report), "--slo", SLO_FILE]) == 0
+    assert "contiguous full-SLO ceiling: 1" in capsys.readouterr().out
+
+
+def test_cost_per_goodput_also_scores_under_the_reports_slo(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NODE_USD_PER_HOUR", "36")
+    report = _write_meta(tmp_path, [_mid_level(1), _mid_level(2)], LOOSE)
+    assert cost_main(["--report", str(report)]) == 0
+    assert "operating point" in capsys.readouterr().out
+
+
+def test_a_pre_wp04_summary_without_raw_values_warns_on_stderr(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NODE_USD_PER_HOUR", "36")
+    report = _write(tmp_path, DIFFERING)  # no raw anywhere
+    ceiling.main(["--report", str(report), "--slo", SLO_FILE])
+    err = capsys.readouterr().err
+    assert "no unrounded" in err and "rounded display values" in err
+    cost_main(["--report", str(report), "--slo", SLO_FILE])
+    assert "rounded display values" in capsys.readouterr().err
+
+
+def test_no_warning_when_every_level_carries_raw_values(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lv = _with_raw(_level(1, passing=True, good_tps=100))
+    ceiling.main(["--report", str(_write_meta(tmp_path, [lv], DEFAULT_TARGETS))])
+    assert capsys.readouterr().err == ""
+
+
+def test_the_warning_names_how_many_levels_lack_raw_values(tmp_path: Path) -> None:
+    from analysis.report_slo import raw_warning
+
+    with_raw = _with_raw(_level(1, passing=True, good_tps=1))
+    without = _level(2, passing=True, good_tps=1)
+    assert raw_warning([with_raw]) is None
+    assert raw_warning([]) is None
+    warning = raw_warning([with_raw, without, without])
+    assert warning is not None and "2 of 3 levels" in warning
+
+
+def test_resolve_slo_builds_the_slo_from_the_report_meta() -> None:
+    from analysis.report_slo import resolve_slo
+
+    data = {"meta": {"slo": {**LOOSE, "prompt_tokens": 1024, "output_tokens": 128}}, "levels": []}
+    slo, source = resolve_slo(data, None)
+    assert (slo.ttft_p95_ms, slo.e2e_p99_s, slo.success_rate, slo.goodput_fraction) == (
+        2000.0,
+        20.0,
+        0.5,
+        0.5,
+    )
+    assert (slo.prompt_tokens, slo.output_tokens) == (1024, 128)
+    assert source == "the SLO recorded in the report (meta.slo)"
+    # a report that does not record the request shape still resolves (the shape is not scored)
+    bare, _ = resolve_slo({"meta": {"slo": LOOSE}}, None)
+    assert (bare.prompt_tokens, bare.output_tokens) == (0, 0)
+
+
+def test_resolve_slo_compares_numerically_not_textually(tmp_path: Path) -> None:
+    from analysis.report_slo import resolve_slo
+
+    data = {"meta": {"slo": {**DEFAULT_TARGETS, "ttft_p95_ms": 2000, "e2e_p99_s": 20}}}
+    slo, source = resolve_slo(data, SLO_FILE)  # ints in the report, floats in the file: equal
+    assert slo.goodput_fraction == 0.95
+    assert "loadtest/slo.yaml" in source and "matches" in source
+
+
+def test_resolve_slo_refuses_a_report_slo_with_missing_keys() -> None:
+    from analysis.report_slo import resolve_slo
+
+    with pytest.raises(SystemExit, match="e2e_p99_s"):
+        resolve_slo({"meta": {"slo": {"ttft_p95_ms": 1.0}}}, None)
+
+
+def test_cost_line_is_labelled_calc_and_says_what_was_measured(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NODE_USD_PER_HOUR", "36")
+    report = _write(tmp_path, DIFFERING)
+    cost_main(["--report", str(report), "--slo", SLO_FILE])
+    out = capsys.readouterr().out
+    assert "self-hosted (CALC)" in out
+    assert "(MEASURE)" in out  # the good-token rate, from the run
+    assert "self-hosted (MEASURE)" not in out
+    assert "calculated" in out

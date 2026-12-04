@@ -43,8 +43,14 @@ REQUESTS = Counter(
     "gateway_requests_total",
     "Requests received, by outcome.",
     # outcome: ok | truncated | shed | rate_limited | error | pool_timeout | unauthorized
-    #   ok            stream completed with [DONE], or a unary 200
-    #   truncated     a committed stream ended without [DONE] or was cut mid-flight
+    #   ok            stream completed with [DONE], no in-stream error frame and a clean
+    #                 choice-0 finish_reason (stop, length, tool_calls, function_call), or
+    #                 a unary 200. `length` is ok here on purpose: the gateway cannot know
+    #                 whether the client expected a length stop; the harness decides that.
+    #   truncated     a committed stream that did not complete cleanly: it ended without
+    #                 [DONE], was cut mid-flight (including any transport error), carried an
+    #                 in-stream error frame, or finished with a non-clean finish_reason
+    #                 such as abort or content_filter
     #   shed          admission control refused (429 service_overloaded)
     #   rate_limited  per-identity quota refused (429 rate_limit_exceeded)
     #   error         failed before any byte was streamed (502 or 400)

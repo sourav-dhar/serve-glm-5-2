@@ -46,6 +46,27 @@ Design decisions a reviewer should know:
 - **Missing ``[DONE]``** is ``upstream_truncated`` even when a finish reason was seen. A transport
   failure with no bytes received at all (``eof=False``) is ``error`` (``transport_error``); with
   some bytes it is a cut stream, ``upstream_truncated``.
+- **End-to-end latency.** ``e2e_s`` is the send to the last token-carrying chunk (FACTS section 5).
+  The time after that chunk until the terminal frames (finish, usage, ``[DONE]``) or the close
+  is not in ``e2e_s``; it is in ``elapsed_s``.
+- **Fixed-length workloads** (``expect_length_stop``). The no-visible-answer exception is for
+  finish ``length`` at the requested count only. Under the flag, finish ``length`` is ``ok`` when
+  the token count (usage if present, else the client count) reaches ``requested_max_tokens`` (or
+  that is unknown), else ``length_truncated``. A normal finish (``stop``, ``tool_calls``,
+  ``function_call``) with zero tokens is ``empty_visible_answer``; one that stops short of a known
+  requested count is ``length_truncated`` (the label is reused: "stopped short of the fixed
+  length"); one at or above it is ``ok``. If the requested count is unknown, visible tokens are
+  required, as without the flag.
+- **Error frames.** A frame's ``error`` is an error when it is a non-empty string or object;
+  ``false``, ``""``, ``null``, ``{}`` and ``0`` are not. vLLM's unwrapped error object
+  (``{"object": "error", "message": ..., "type": ...}``, no ``error`` key) is an error too, typed
+  by its ``type``.
+- **Never raises, stays cheap.** The line scan resumes where the previous feed stopped, so work is
+  linear in the bytes fed. A pending line without a terminator is capped at ``max_line_bytes``
+  (``MAX_LINE_BYTES``, 1 MiB): beyond it the line is discarded, counted once in
+  ``n_malformed_frames``, and the parser keeps dropping bytes until the next line terminator. A
+  line is over the cap by its length alone, so the rule does not depend on how the bytes were
+  chunked.
 """
 
 from __future__ import annotations
@@ -122,6 +143,8 @@ class _Chunk:
     cum: int | None  # cumulative usage.completion_tokens on this frame, if any
 
 
+MAX_LINE_BYTES = 1 << 20  # longest line the parser will hold or parse (see the module docstring)
+
 _LINE_END = re.compile(rb"\r\n|\n|\r")
 _NORMAL_FINISH = frozenset({"stop", "tool_calls", "function_call"})
 _FIELDS = frozenset({b"event", b"id", b"retry"})
@@ -167,6 +190,21 @@ def _error_type_of(err: Any) -> str | None:
     return None
 
 
+def _is_error_value(err: Any) -> bool:
+    """A frame's ``error`` member counts only when it is a non-empty string or object."""
+    return isinstance(err, (str, dict)) and len(err) > 0
+
+
+def _frame_error(obj: dict[str, Any]) -> tuple[bool, str | None]:
+    """(is this frame an error, its type): the ``error`` member, or vLLM's unwrapped object."""
+    err = obj.get("error")
+    if _is_error_value(err):
+        return True, _error_type_of(err)
+    if obj.get("object") == "error":
+        return True, _error_type_of(obj)
+    return False, None
+
+
 class StreamParser:
     """Feed it the raw bytes of one response as they arrive; ``finish`` returns the result."""
 
@@ -177,12 +215,16 @@ class StreamParser:
         deadline_s: float | None = None,
         expect_length_stop: bool = False,
         requested_max_tokens: int | None = None,
+        max_line_bytes: int = MAX_LINE_BYTES,
     ) -> None:
         self._started_at = started_at
         self._deadline_s = deadline_s
         self._expect_length_stop = expect_length_stop
         self._requested_max_tokens = requested_max_tokens
+        self._max_line = max_line_bytes
         self._buf = bytearray()
+        self._scan = 0  # no line terminator lies in self._buf[: self._scan]
+        self._skipping = False  # dropping the rest of an over-long line
         self._chunks: list[_Chunk] = []
         self._last_now = started_at
         self._cur_rel: float  # set by feed/finish before every drain; never read before
@@ -214,16 +256,19 @@ class StreamParser:
         self._cur_rel = t - self._started_at
         self._drain(final=False)
 
-    def finish(self, now: float, *, eof: bool = True) -> StreamResult:
+    def finish(self, now: float, *, eof: bool = True, timed_out: bool = False) -> StreamResult:
         """Close the stream at ``now`` and return the result (idempotent).
 
         ``eof`` is False when the transport raised or disconnected instead of closing cleanly.
+        ``timed_out`` declares a timeout the whole-request deadline did not see (a read stall the
+        transport gave up on): the result is ``timeout`` with the real elapsed time, unless the
+        stream already ended with ``[DONE]``.
         """
         if self._result is not None:
             return self._result
         t = self._clamp(now)
         if not self._timed_out and not self._saw_done:
-            if self._deadline_hit(t):
+            if timed_out or self._deadline_hit(t):
                 self._timed_out = True
             else:
                 self._cur_rel = t - self._started_at
@@ -244,20 +289,32 @@ class StreamParser:
 
     def _drain(self, *, final: bool) -> None:
         buf = self._buf
-        n = len(buf)
-        start = 0
+        line_start = 0
+        scan = self._scan
         while not self._saw_done:
-            m = _LINE_END.search(buf, start)
+            m = _LINE_END.search(buf, scan)
             if m is None:
                 break
-            self._line(bytes(buf[start : m.start()]))
-            start = m.end()
-        if final and not self._saw_done and start < n:
-            self._line(bytes(buf[start:]))
-        if self._saw_done:
+            if self._skipping:  # the end of an over-long line that was already counted
+                self._skipping = False
+            elif m.start() - line_start > self._max_line:
+                self._malformed += 1
+            else:
+                self._line(bytes(buf[line_start : m.start()]))
+            line_start = scan = m.end()
+        rest = len(buf) - line_start
+        if self._saw_done or self._skipping:
+            buf.clear()
+        elif final:  # what is left is at most the cap: feed() discards anything longer
+            self._line(bytes(buf[line_start:]))
+            buf.clear()
+        elif rest > self._max_line:
+            self._malformed += 1
+            self._skipping = True
             buf.clear()
         else:
-            del buf[:start]
+            del buf[:line_start]
+        self._scan = len(buf)
 
     def _line(self, line: bytes) -> None:
         if self._saw_done or not line.strip() or line.startswith(b":"):
@@ -287,10 +344,10 @@ class StreamParser:
 
     def _frame(self, obj: dict[str, Any]) -> None:
         self._n_frames += 1
-        err = obj.get("error")
-        if err is not None and not self._has_error:
+        is_error, error_type = _frame_error(obj)
+        if is_error and not self._has_error:
             self._has_error = True
-            self._error_type = _error_type_of(err)
+            self._error_type = error_type
         cum: int | None = None
         usage = obj.get("usage")
         if isinstance(usage, dict):
@@ -342,15 +399,30 @@ class StreamParser:
         if reason == "length":
             if not self._expect_length_stop:
                 return Outcome.LENGTH_TRUNCATED, None
-            requested, got = self._requested_max_tokens, self._usage_completion
-            if requested is not None and got is not None and got < requested:
+            requested = self._requested_max_tokens
+            usage = self._usage_completion
+            got = usage if usage is not None else sum(self._chunk_token_counts()[0])
+            if requested is not None and got < requested:
                 return Outcome.LENGTH_TRUNCATED, None  # capped before the requested count
             return Outcome.OK, None
         if reason in _NORMAL_FINISH:
-            if visible_tokens == 0 and not self._expect_length_stop:
-                return Outcome.EMPTY_VISIBLE_ANSWER, None
-            return Outcome.OK, None
+            return self._classify_normal_finish(visible_tokens)
         return Outcome.ERROR, f"finish_{reason}"
+
+    def _classify_normal_finish(self, visible_tokens: int) -> tuple[Outcome, str | None]:
+        """A stop-like finish. Under the fixed-length flag the requested count decides."""
+        requested = self._requested_max_tokens
+        if self._expect_length_stop and requested is not None:
+            usage = self._usage_completion
+            tokens = usage if usage is not None else sum(self._chunk_token_counts()[0])
+            if tokens == 0:
+                return Outcome.EMPTY_VISIBLE_ANSWER, None
+            if tokens < requested:
+                return Outcome.LENGTH_TRUNCATED, None  # stopped short of the fixed length
+            return Outcome.OK, None
+        if visible_tokens == 0:
+            return Outcome.EMPTY_VISIBLE_ANSWER, None
+        return Outcome.OK, None
 
     def _build(self, *, elapsed: float, eof: bool) -> StreamResult:
         chunks = self._chunks

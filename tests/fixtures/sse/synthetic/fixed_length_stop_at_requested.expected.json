@@ -1,0 +1,27 @@
+{
+  "description": "Fixed-length workload, finish stop at exactly the requested 3 tokens: ok.",
+  "synthetic": true,
+  "params": {
+    "expect_length_stop": true,
+    "requested_max_tokens": 3
+  },
+  "expected": {
+    "http_status": 200,
+    "error_type": null,
+    "n_malformed_frames": 0,
+    "saw_done": true,
+    "continuous_usage": false,
+    "outcome": "ok",
+    "finish_reason": "stop",
+    "ttft_first_s": 0.02,
+    "ttft_visible_s": 0.02,
+    "e2e_s": 0.04,
+    "client_tokens": 3,
+    "reasoning_tokens": 0,
+    "visible_tokens": 3,
+    "usage_completion_tokens": 3,
+    "token_discrepancy": 0,
+    "usage_missing": false,
+    "n_chunks": 6
+  }
+}

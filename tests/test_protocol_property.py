@@ -223,3 +223,26 @@ def test_a_stream_still_trickling_past_the_deadline_times_out(
         assert r.e2e_s is None or r.e2e_s <= deadline
     else:
         assert r.outcome is Outcome.OK
+
+
+@SETTINGS
+@given(
+    data=byte_streams,
+    cuts=st.lists(st.integers(0, 400), max_size=12),
+    cap=st.integers(1, 80),
+)
+def test_chunk_independence_holds_with_a_small_line_cap(
+    data: bytes, cuts: list[int], cap: int
+) -> None:
+    def go(pieces: list[bytes]) -> tuple[StreamResult, int]:
+        p = StreamParser(started_at=0.0, max_line_bytes=cap)
+        biggest = 0
+        for piece in pieces:
+            p.feed(piece, 1.0)
+            biggest = max(biggest, len(p._buf))
+        return p.finish(1.0), biggest
+
+    whole, _ = go([data])
+    chunked, biggest = go(split(data, cuts))
+    assert chunked == whole
+    assert biggest <= cap

@@ -327,6 +327,125 @@ async def test_client_side_pool_exhaustion_is_an_error_not_a_service_timeout() -
     assert rec.status == 0
 
 
+async def test_pool_exhaustion_is_the_load_generators_own_error_type() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        raise httpx.PoolTimeout("no free connection", request=req)
+
+    rec = await send(handler)
+    assert (rec.outcome, rec.error_type, rec.status) == ("error", "pool_timeout", 0)
+
+
+@pytest.mark.parametrize(
+    ("exc", "error_type"),
+    [
+        (httpx.ConnectTimeout, "connect_timeout"),
+        (httpx.WriteTimeout, "write_timeout"),
+    ],
+)
+async def test_connect_and_write_timeouts_are_errors_not_whole_request_timeouts(
+    exc: type[httpx.TimeoutException], error_type: str
+) -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        raise exc("took too long", request=req)
+
+    rec = await send(handler)
+    assert (rec.outcome, rec.error_type) == ("error", error_type)
+    assert rec.success is False and rec.status == 0
+
+
+async def test_a_connection_refusal_is_a_connect_error() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=req)
+
+    rec = await send(handler)
+    assert (rec.outcome, rec.error_type) == ("error", "connect_error")
+
+
+async def test_a_read_stall_is_a_timeout_with_the_real_elapsed_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[Any] = []
+    real = RequestRecord.from_stream_result.__func__  # type: ignore[attr-defined]
+
+    def spy(cls: Any, result: Any, *, sent_at: float) -> RequestRecord:
+        seen.append(result)
+        return real(cls, result, sent_at=sent_at)  # type: ignore[no-any-return]
+
+    monkeypatch.setattr(RequestRecord, "from_stream_result", classmethod(spy))
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("no bytes for a while", request=req)
+
+    rec = await send(handler, spec_for(deadline_s=60.0))
+    assert (rec.outcome, rec.error_type) == ("timeout", "read_timeout")
+    assert seen[0].elapsed_s < 5.0  # the real time, not the 60 s deadline
+
+
+async def test_the_whole_request_deadline_still_reports_the_deadline_as_elapsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[Any] = []
+    real = RequestRecord.from_stream_result.__func__  # type: ignore[attr-defined]
+
+    def spy(cls: Any, result: Any, *, sent_at: float) -> RequestRecord:
+        seen.append(result)
+        return real(cls, result, sent_at=sent_at)  # type: ignore[no-any-return]
+
+    monkeypatch.setattr(RequestRecord, "from_stream_result", classmethod(spy))
+
+    async def handler(req: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        return good_stream()
+
+    rec = await send(handler, spec_for(deadline_s=0.1))
+    assert rec.outcome == "timeout" and rec.error_type is None
+    assert seen[0].elapsed_s >= 0.1
+
+
+async def test_a_stream_cut_by_a_transport_error_says_so() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            stream=Stream(
+                [(0.0, token(content="a", cum=1)), (0.0, httpx.ReadError("reset", request=req))]
+            ),
+        )
+
+    rec = await send(handler)
+    assert (rec.outcome, rec.error_type) == ("upstream_truncated", "transport_error")
+
+
+async def test_the_httpx_pool_wait_is_short_and_the_other_timeouts_follow_the_spec() -> None:
+    seen: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.update(req.extensions["timeout"])
+        return good_stream()
+
+    await send(handler, spec_for(timeout_s=120.0))
+    assert seen["pool"] == 10.0  # a pool wait is the load generator's own limit: fail fast
+    assert (seen["connect"], seen["read"], seen["write"]) == (120.0, 120.0, 120.0)
+    await send(handler, spec_for(timeout_s=3.0))
+    assert seen["pool"] == 3.0  # never longer than the per-operation timeout
+
+
+async def test_the_record_keeps_what_explains_the_outcome() -> None:
+    good = await send(lambda req: good_stream())
+    assert (good.finish_reason, good.saw_done, good.continuous_usage) == ("stop", True, True)
+    cut = await send(lambda req: sse(token(content="a", cum=1), token(content="b", cum=2)))
+    assert cut.outcome == "upstream_truncated"
+    assert (cut.finish_reason, cut.saw_done, cut.continuous_usage) == (None, False, True)
+    assert cut.usage_completion_tokens == 2
+    errored = await send(lambda req: httpx.Response(503, json={"error": {"type": "boom"}}))
+    assert errored.error_type == "boom"
+    length = await send(
+        lambda req: sse(token(content="a", cum=1), token(finish="length", cum=1), DONE)
+    )
+    assert (length.outcome, length.finish_reason) == ("length_truncated", "length")
+    # and it survives the JSONL round trip
+    assert RequestRecord.from_json(length.to_json()) == length
+
+
 async def test_expect_length_stop_flows_to_the_parser() -> None:
     def handler(req: httpx.Request) -> httpx.Response:
         return sse(
@@ -418,6 +537,49 @@ async def test_run_level_builds_its_client_with_limits_above_the_concurrency(
     assert limits.max_connections >= 250
     assert isinstance(captured["timeout"], httpx.Timeout)
     assert captured["timeout"].read == 7.0
+    assert captured["timeout"].pool == 7.0  # the pool wait is capped by the per-operation timeout
+
+
+async def test_run_level_turns_an_unexpected_exception_into_an_error_record() -> None:
+    calls = 0
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise ValueError("a bug in the transport")
+        return good_stream()
+
+    records, _ = await run_level(
+        spec_for(),
+        concurrency=1,
+        num_requests=3,
+        transport=httpx.MockTransport(handler),
+    )
+    assert [r.outcome for r in records] == ["ok", "error", "ok"]  # the level survives
+    bad = records[1]
+    assert bad.error_type == "ValueError"
+    assert bad.status == 0 and bad.success is False
+    assert bad.sent_at is not None and bad.sent_at >= 0
+
+
+async def test_run_level_does_not_swallow_cancellation() -> None:
+    async def handler(req: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        return good_stream()
+
+    task = asyncio.ensure_future(
+        run_level(
+            spec_for(deadline_s=30.0),
+            concurrency=2,
+            num_requests=2,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
 
 
 def test_make_prompt_is_roughly_the_requested_length() -> None:

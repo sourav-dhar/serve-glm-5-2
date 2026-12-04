@@ -17,6 +17,9 @@ Build the app with :func:`create_app`. The module also exposes ``app`` for
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
 import re
 import time
 from collections.abc import AsyncIterator
@@ -45,7 +48,11 @@ from .ratelimit import RateLimiter
 from .retries import RetryPolicy
 from .shed import AdmissionController, Shed
 
-_TRUNCATED_FRAME = b'data: {"error": {"type": "upstream_truncated", "message": "stream ended early"}}\n\n'
+logger = logging.getLogger(__name__)
+
+_TRUNCATED_FRAME = (
+    b'data: {"error": {"type": "upstream_truncated", "message": "stream ended early"}}\n\n'
+)
 
 # Seconds the client is told to wait after the gateway's own connection pool filled up.
 POOL_RETRY_AFTER_S = 1
@@ -58,21 +65,105 @@ _DONE_MID_STREAM = re.compile(rb"[\r\n]data:[ \t]*\[DONE\][ \t]*(?:\r\n|\r|\n|$)
 _TAIL_BYTES = 64
 
 
-class DoneTracker:
-    """Detects ``data: [DONE]`` in a relayed byte stream, however it is chunked.
+# Longest single SSE line the tracker buffers while looking for an error frame or a finish
+# reason. A longer line is skipped, not parsed, so a hostile or broken upstream cannot make
+# the gateway hold an unbounded buffer. Real frames are far smaller.
+_MAX_LINE_BYTES = 64 * 1024
+_LINE_BREAK = re.compile(rb"\r\n|\n|\r")
+# Cheap pre-checks, so the hot path (ordinary token frames) never reaches json.loads: a line
+# is parsed only if it contains an `"error"` key or a `"finish_reason"` that is not null.
+_MAYBE_ERROR = b'"error"'
+_MAYBE_FINISH = re.compile(rb'"finish_reason"\s*:\s*"')
+# Choice-0 finish reasons that end a generation as the engine intended. `length` is in the
+# set on purpose, see DoneTracker.
+_CLEAN_FINISH = frozenset({"stop", "length", "tool_calls", "function_call"})
 
-    Keeps only a short tail of the stream, because the marker can span two network
-    chunks. ``seen`` latches once the marker has crossed.
+
+def _is_error_value(value: Any) -> bool:
+    """An SSE ``error`` member that really signals failure: a non-empty object or string, or true.
+
+    ``false``, ``null``, ``""``, ``{}``, ``0`` and ``[]`` are not errors.
+    """
+    if value is True:
+        return True
+    return isinstance(value, (dict, str)) and len(value) > 0
+
+
+class DoneTracker:
+    """Watches a relayed SSE byte stream, however it is chunked, and judges how it ended.
+
+    It latches three things:
+
+    * ``seen``: ``data: [DONE]`` crossed, detected at a line start by regex over a short tail
+      (the marker can span two network chunks). A model quoting the text inside a JSON
+      content delta cannot match, because a newline is escaped there.
+    * ``error_frame``: a ``data:`` line whose JSON object has a top-level ``error`` member
+      that is a non-empty object or string, or true. vLLM sends such a frame and then
+      ``[DONE]`` when it fails mid-stream.
+    * ``bad_finish``: the first choice-0 ``finish_reason`` that is not stop, length,
+      tool_calls or function_call (for example ``abort``, ``content_filter``, ``error``).
+
+    A stream is ``clean`` only if ``[DONE]`` crossed and neither of the other two fired.
+
+    Decision: ``finish_reason=length`` counts as clean at the gateway. The gateway cannot
+    know whether the client asked for a length stop (a capped benchmark request) or wanted a
+    complete answer; the harness decides that with ``expect_length_stop`` and its verdict is
+    the study's. Likewise a clean ``[DONE]`` followed by a late transport error stays ``ok``.
+
+    Lines are reassembled in a bounded buffer (``_MAX_LINE_BYTES``); an overlong line is
+    skipped, not parsed. Call :meth:`close` when the upstream ends so an unterminated final
+    line is still judged.
     """
 
     def __init__(self) -> None:
         self.seen = False
+        self.error_frame = False
+        self.bad_finish: Optional[str] = None
         self._tail = b""
         self._from_start = True  # the buffer still begins at byte 0 of the stream
+        self._line = bytearray()  # the current, unterminated line
+        self._skipping = False  # inside an overlong line: drop bytes until it ends
+        self._lines_done = False  # [DONE] reached: later lines no longer matter
+        self._last = b""  # the last few relayed bytes, for the terminator decision
+        self._pending_cr = False  # the last chunk ended with \r: a leading \n belongs to it
+
+    @property
+    def clean(self) -> bool:
+        return self.seen and not self.error_frame and self.bad_finish is None
+
+    def terminator(self) -> bytes:
+        """The bytes needed to end the event in progress before the gateway adds a frame.
+
+        Nothing if nothing was relayed or the stream already ended on a blank line; one
+        newline if it ended on a single line break; two if it was cut mid-line. Without
+        this, the gateway's frame would merge into a half-sent upstream frame.
+        """
+        tail = self._last
+        if not tail:
+            return b""
+        if tail.endswith((b"\n\n", b"\r\r", b"\r\n\r\n", b"\n\r\n", b"\r\n\r", b"\n\r")):
+            return b""
+        if tail.endswith((b"\n", b"\r")):
+            return b"\n"
+        return b"\n\n"
 
     def feed(self, chunk: bytes) -> None:
-        if self.seen or not chunk:
+        if not chunk:
             return
+        self._last = (self._last + chunk)[-4:]
+        if self.seen:
+            return
+        self._feed_done(chunk)
+        if not self._lines_done:
+            self._feed_lines(chunk)
+
+    def close(self) -> None:
+        """The upstream ended: judge a final line that had no terminator."""
+        if self._line and not self._skipping and not self._lines_done:
+            self._judge(bytes(self._line))
+        self._line.clear()
+
+    def _feed_done(self, chunk: bytes) -> None:
         buf = self._tail + chunk
         pattern = _DONE_AT_START if self._from_start else _DONE_MID_STREAM
         if pattern.search(buf):
@@ -82,6 +173,68 @@ class DoneTracker:
             buf = buf[-_TAIL_BYTES:]
             self._from_start = False
         self._tail = buf
+
+    def _feed_lines(self, chunk: bytes) -> None:
+        if self._pending_cr and chunk.startswith(b"\n"):
+            chunk = chunk[1:]  # the \n of a \r\n split across two chunks
+        self._pending_cr = chunk.endswith(b"\r")
+        parts = _LINE_BREAK.split(chunk)
+        for i, part in enumerate(parts):
+            last = i == len(parts) - 1
+            if not self._skipping:
+                self._line += part
+                if len(self._line) > _MAX_LINE_BYTES:
+                    self._line.clear()
+                    self._skipping = True
+            if last:
+                return  # still inside this line: wait for its terminator
+            # A terminator followed `part`: the line is complete.
+            if not self._skipping:
+                self._judge(bytes(self._line))
+                self._line.clear()
+            self._skipping = False
+            if self._lines_done:
+                return
+
+    def _judge(self, line: bytes) -> None:
+        name, _, value = line.partition(b":")
+        if name != b"data":
+            return
+        payload = value.strip()
+        if payload == b"[DONE]":
+            self._lines_done = True
+            return
+        wants_error = _MAYBE_ERROR in payload
+        wants_finish = bool(_MAYBE_FINISH.search(payload))
+        if not (wants_error or wants_finish):
+            return
+        try:
+            obj = json.loads(payload)
+        except (ValueError, RecursionError):
+            return
+        if not isinstance(obj, dict):
+            return
+        if _is_error_value(obj.get("error")):
+            self.error_frame = True
+        if self.bad_finish is None:
+            self.bad_finish = _bad_finish_reason(obj.get("choices"))
+
+
+def _bad_finish_reason(choices: Any) -> Optional[str]:
+    """The choice-0 finish_reason when it is a non-clean one, else None."""
+    if not isinstance(choices, list):
+        return None
+    for choice in choices:
+        if not isinstance(choice, dict):
+            continue
+        index = choice.get("index", 0)
+        if index != 0 or isinstance(index, bool):
+            continue
+        reason = choice.get("finish_reason")
+        if isinstance(reason, str) and reason and reason not in _CLEAN_FINISH:
+            return reason
+        return None
+    return None
 
 
 def build_limits(cfg: Config) -> httpx.Limits:
@@ -97,8 +250,18 @@ def _saturated_response() -> JSONResponse:
     this caller's quota (so not a 429 shed, and not a 502 that would blame the engine)."""
     return JSONResponse(
         status_code=503,
-        content=_error_body("gateway_saturated", "gateway connection pool exhausted, retry shortly"),
+        content=_error_body(
+            "gateway_saturated", "gateway connection pool exhausted, retry shortly"
+        ),
         headers={"Retry-After": str(POOL_RETRY_AFTER_S)},
+    )
+
+
+def _internal_error_response() -> JSONResponse:
+    """500 for a failure the gateway did not anticipate (distinct from a 502 upstream error)."""
+    return JSONResponse(
+        status_code=500,
+        content=_error_body("internal_error", "the gateway failed to handle this request"),
     )
 
 
@@ -114,9 +277,7 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # One shared httpx client for the process, opened on startup and closed on
         # shutdown, so connections to the engine pools are pooled and reused.
-        app.state.client = httpx.AsyncClient(
-            timeout=app.state.timeout, limits=build_limits(cfg)
-        )
+        app.state.client = httpx.AsyncClient(timeout=app.state.timeout, limits=build_limits(cfg))
         try:
             yield
         finally:
@@ -129,7 +290,9 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
     app.state.controller = AdmissionController(cfg.max_inflight, cfg.max_queue)
     app.state.upstreams = build_upstreams(cfg)
     app.state.policy = RetryPolicy(max_retries=cfg.max_retries)
-    app.state.timeout = httpx.Timeout(cfg.request_timeout, connect=cfg.connect_timeout)
+    app.state.timeout = httpx.Timeout(
+        cfg.request_timeout, connect=cfg.connect_timeout, pool=cfg.pool_timeout
+    )
     app.state.client = None  # replaced by the lifespan-managed client on startup
 
     # --- probes and metrics ----------------------------------------------------
@@ -147,7 +310,9 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
         if not app.state.upstreams:
             problems.append("no upstream pool configured")
         if problems:
-            return JSONResponse(status_code=503, content={"status": "not_ready", "reasons": problems})
+            return JSONResponse(
+                status_code=503, content={"status": "not_ready", "reasons": problems}
+            )
         return JSONResponse(status_code=200, content={"status": "ready"})
 
     @app.get("/metrics")
@@ -189,7 +354,9 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
             body = await request.json()
         except Exception:
             record_outcome(identity, "error")
-            return JSONResponse(status_code=400, content=_error_body("invalid_request", "body is not valid JSON"))
+            return JSONResponse(
+                status_code=400, content=_error_body("invalid_request", "body is not valid JSON")
+            )
         model = str(body.get("model") or "zai-org/GLM-5.2")
         wants_stream = bool(body.get("stream", False))
 
@@ -219,35 +386,57 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
             try:
                 result = await fallback.complete_chat(body, **kwargs)
                 record_outcome(identity, "ok")
-                E2E.labels(identity=identity, model=model).observe(time.perf_counter() - request_start)
+                E2E.labels(identity=identity, model=model).observe(
+                    time.perf_counter() - request_start
+                )
                 return JSONResponse(result)
             except PoolExhausted:
                 record_outcome(identity, "pool_timeout")
                 return _saturated_response()
             except UpstreamError as exc:
                 record_outcome(identity, "error")
-                return JSONResponse(status_code=502, content=_error_body("upstream_error", str(exc)))
+                return JSONResponse(
+                    status_code=502, content=_error_body("upstream_error", str(exc))
+                )
+            except Exception:
+                logger.exception("unexpected failure on the non-streaming path")
+                record_outcome(identity, "error")
+                return _internal_error_response()
             finally:
                 await slot.__aexit__(None, None, None)
                 INFLIGHT.set(app.state.controller.stats.inflight)
 
         # 5b. Streaming path: prime the first token before committing a 200.
         source = fallback.stream_chat(body, **kwargs)
-        agen = source
+
+        async def free_slot() -> None:
+            await slot.__aexit__(None, None, None)
+            INFLIGHT.set(app.state.controller.stats.inflight)
+
         try:
-            first_chunk = await agen.__anext__()
+            first_chunk: Optional[bytes] = await source.__anext__()
         except StopAsyncIteration:
             first_chunk = None
         except PoolExhausted:
-            await slot.__aexit__(None, None, None)
-            INFLIGHT.set(app.state.controller.stats.inflight)
+            await free_slot()
             record_outcome(identity, "pool_timeout")
             return _saturated_response()
         except UpstreamError as exc:
-            await slot.__aexit__(None, None, None)
-            INFLIGHT.set(app.state.controller.stats.inflight)
+            await free_slot()
             record_outcome(identity, "error")
             return JSONResponse(status_code=502, content=_error_body("upstream_error", str(exc)))
+        except Exception:
+            # Anything else before the first byte (a bug, or an httpx error the fallback layer
+            # did not map) must still free the slot and be counted, never leak as a bare 500.
+            logger.exception("unexpected failure before the first streamed byte")
+            await free_slot()
+            record_outcome(identity, "error")
+            return _internal_error_response()
+        except asyncio.CancelledError:
+            # The client left while we waited for the first token: nothing to record, but the
+            # slot must not leak.
+            await free_slot()
+            raise
 
         # First token arrived (or the stream was empty). We are committed to 200.
         first_at = time.perf_counter()
@@ -257,57 +446,55 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
             last_at = first_at
             done = DoneTracker()
             try:
-                if first_chunk is not None:
-                    done.feed(first_chunk)
-                    yield first_chunk
-                async for chunk in agen:
-                    now = time.perf_counter()
-                    ITL.labels(identity=identity, model=model).observe(now - last_at)
-                    last_at = now
-                    done.feed(chunk)
-                    yield chunk
-                if done.seen:
+                try:
+                    if first_chunk is not None:
+                        done.feed(first_chunk)
+                        yield first_chunk
+                    async for chunk in source:
+                        now = time.perf_counter()
+                        ITL.labels(identity=identity, model=model).observe(now - last_at)
+                        last_at = now
+                        done.feed(chunk)
+                        yield chunk
+                except Exception as exc:
+                    # UpstreamError is the expected one; anything else (a transport error
+                    # that slipped through, a bug) is treated the same way, because the
+                    # response is already committed to 200 and must still end with a
+                    # verdict and a frame. A client disconnect (GeneratorExit or
+                    # CancelledError) is not an Exception: it skips the verdict on purpose,
+                    # so nothing is recorded, and the finally below frees the slot.
+                    if not isinstance(exc, UpstreamError):
+                        logger.exception("unexpected failure while relaying a stream")
+                done.close()
+                if done.clean:
+                    # [DONE] crossed with no error frame and a clean finish reason: the
+                    # answer is complete, even if closing the connection then failed.
                     record_outcome(identity, "ok")
                 else:
-                    # The upstream closed cleanly but never sent [DONE]: the answer is
-                    # incomplete, so it is not a success. Tell the client explicitly.
+                    # A committed stream that did not complete cleanly: no [DONE], cut
+                    # mid-flight, an in-stream error frame, or a non-clean finish reason.
+                    # It is `truncated`, not `error`: the client already holds part of an
+                    # answer, and we never replay onto another pool.
                     record_outcome(identity, "truncated")
-                    yield _TRUNCATED_FRAME
-            except UpstreamError:
-                if done.seen:
-                    # The answer was complete ([DONE] already crossed); a transport
-                    # error while closing the connection afterwards loses nothing.
-                    record_outcome(identity, "ok")
-                else:
-                    # A committed stream was cut off. We do not replay onto another
-                    # pool; we end the stream with an explicit error frame. It is
-                    # `truncated`, not `error`: the client already holds part of an answer.
-                    record_outcome(identity, "truncated")
-                    yield _TRUNCATED_FRAME
-            # A client disconnect (GeneratorExit / CancelledError) skips both branches
-            # above on purpose: nothing is recorded, the finally below frees the slot.
+                    if not done.error_frame:  # the upstream's own error frame is the signal
+                        yield done.terminator() + _TRUNCATED_FRAME
             finally:
-                E2E.labels(identity=identity, model=model).observe(time.perf_counter() - request_start)
-                await agen.aclose()  # close the upstream stream
-                await slot.__aexit__(None, None, None)
-                INFLIGHT.set(app.state.controller.stats.inflight)
+                E2E.labels(identity=identity, model=model).observe(
+                    time.perf_counter() - request_start
+                )
+                await source.aclose()  # close the upstream stream
+                await free_slot()
 
-        async def release_slot() -> None:
-            # Safety net for the case Starlette closes the streaming generator
-            # before it ever starts (a client that disconnects the instant the
-            # response begins): the generator's finally never runs, so the slot
-            # would leak and admission capacity would silently erode. This
-            # background task runs after the response finishes either way, and the
-            # release is idempotent, so it never double-frees a slot the generator
-            # already released.
-            await slot.__aexit__(None, None, None)
-            INFLIGHT.set(app.state.controller.stats.inflight)
-
+        # `free_slot` is also the safety net for a client that disconnects the instant the
+        # response begins: Starlette then closes the generator before it ever starts, so its
+        # finally never runs and the slot would leak. This background task runs after the
+        # response finishes either way, and the release is idempotent, so it never
+        # double-frees a slot the generator already released.
         return StreamingResponse(
             relay(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-            background=BackgroundTask(release_slot),
+            background=BackgroundTask(free_slot),
         )
 
     return app

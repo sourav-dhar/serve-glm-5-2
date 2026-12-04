@@ -75,14 +75,14 @@ def build_upstreams(config: Config) -> List[Upstream]:
     return upstreams
 
 
-_TRANSPORT_ERRORS = (
-    httpx.ConnectError,
-    httpx.ConnectTimeout,
-    httpx.ReadError,
-    httpx.ReadTimeout,
-    httpx.RemoteProtocolError,
-)
-# httpx.PoolTimeout is intentionally absent: see PoolExhausted.
+# Every httpx transport failure (connect, read, write, close, protocol, proxy, unsupported
+# scheme) is an upstream failure, plus DecodingError, which is a RequestError but not a
+# TransportError. A hand-listed subset let httpx.WriteTimeout escape as an HTTP 500 that
+# recorded nothing and leaked the admission slot.
+#
+# httpx.PoolTimeout is a TransportError too, but it is handled *before* this tuple in
+# every `except` chain (see PoolExhausted): it is local saturation, not an upstream failure.
+_TRANSPORT_ERRORS = (httpx.TransportError, httpx.DecodingError)
 
 
 async def _open_stream(
@@ -208,7 +208,8 @@ async def complete_chat(
                     ) from exc
                 except (UpstreamError, *_TRANSPORT_ERRORS) as exc:
                     last_error = (
-                        exc if isinstance(exc, UpstreamError)
+                        exc
+                        if isinstance(exc, UpstreamError)
                         else UpstreamError(f"{upstream.name} transport error: {exc}", status=503)
                     )
                     if is_retryable_status(last_error.status) and can_retry(policy, attempt, 0):

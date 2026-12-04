@@ -35,12 +35,20 @@ engines can serve within the SLO.
 `unauthorized` and `rate_limited`, so shed (429), `truncated`, `pool_timeout` (503
 `gateway_saturated`) and `error` all count against it. Sustained shedding pages by
 design: it is an SLO miss, not a healthy hold-the-line.
+The alert only judges a ratio when the offered rate is above 0.1 requests per second;
+an idle or near-idle gateway stays quiet.
 
 **Do:** open the "Success rate, outcomes, and fallbacks" panel and see which outcome
 is climbing.
 - `shed` is the concurrency-ceiling case above.
-- `truncated` means streams are ending without `[DONE]` or are cut mid-flight; treat
-  it like "a pool dies" below.
+- `truncated` means a committed stream did not complete cleanly: it ended without
+  `[DONE]`, was cut mid-flight, carried an in-stream `error` frame, or finished with a
+  non-clean `finish_reason` such as `abort` or `content_filter`. (`finish_reason=length`
+  is counted `ok` at the gateway, which cannot know whether the client expected it; the
+  harness judges that.) Treat it like "a pool dies" below.
+  **A mid-stream cut is outcome `truncated`, not `error`, so the `NoHealthyUpstream`
+  alert, which watches `error` together with fallbacks, does not see it.** `truncated`
+  shows up only in this success-rate alert.
 - `pool_timeout` means the gateway's own connection pool is full, not an upstream.
   Check that `GATEWAY_MAX_CONNECTIONS` (or the derived default) covers
   `GATEWAY_MAX_INFLIGHT`; it never fails over to another pool.
@@ -107,7 +115,10 @@ one the harness measured, never a remembered figure.
 
 The harness scores each request into exactly one outcome: `ok`, `length_truncated`,
 `upstream_truncated`, `empty_visible_answer`, `error`, `timeout`, `shed` or `rate_limited`.
-Only `ok` can be good. Run it with `--warmup-requests` (about twice the concurrency) so
-the cold start does not enter the percentiles. Against the mock engine, which always stops
+Only `ok` can be good. Run it with `--warmup-requests` (at least the concurrency of the
+highest level, and below `--requests-per-level`) so the cold start does not enter the
+percentiles. The drain at the end of a level is not yet excluded (issue #67). The records
+file keeps the finish reason and error type per request, so a failure's cause can be read
+back. Against the mock engine, which always stops
 at the token cap, run `make loadtest LOADTEST_FLAGS=--expect-length-stop`; against a real
 engine leave the flag off, so a stream cut by the cap is not counted as a success.
