@@ -15,11 +15,13 @@ targets:
   ttft_p95_ms: 2000
   # p99 end-to-end latency, send to last token.
   e2e_p99_s: 20
-  # Fraction of offered requests that return a valid response. A clean 429 shed is
-  # not counted as a failure here; a dropped or timed-out request is.
+  # Fraction of offered requests that return a valid response. A 429 response (shed
+  # or rate-limited) counts in the offered denominator as a failed request; success
+  # among admitted requests is reported alongside it. A dropped or timed-out
+  # request is a failure too.
   success_rate: 0.99
   # Goodput: fraction of offered requests that completed within the SLO bounds
-  # above. This is the metric the project argues for over raw throughput.
+  # above. The study reports this metric alongside raw throughput.
   goodput_fraction: 0.95
 
 # Notes read by humans, not by the parser:
@@ -28,8 +30,10 @@ notes:
     A request counts toward goodput only if it succeeded and stayed under both the
     TTFT bound (ttft_p95_ms) and the latency bound (e2e_p99_s). The distributional
     p95/p99 targets double as the per-request bound; see harness/metrics.py.
+  rate_429: >
+    A 429 response (shed or rate-limited) counts in the offered denominator as a failed request; success among admitted requests is reported alongside it.
   spike_behaviour: >
-    Under the 3x spike the service must queue and shed with clean 429s while keeping
-    goodput for admitted requests. Cascade failure, where every in-flight request
-    misses the SLO and success rate collapses, is the outcome this SLO exists to
-    prevent.
+    Under the 3x arrival-rate spike the service must queue and shed with clean 429s
+    while keeping goodput for admitted requests. Cascade failure, where every
+    in-flight request misses the SLO and success rate collapses, is the outcome this
+    SLO exists to prevent.

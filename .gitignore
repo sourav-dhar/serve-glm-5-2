@@ -32,8 +32,8 @@ loadtest/report/*.png
 harness/report/
 report/
 
-# Rendered figures larger than source (keep the .md scenes, not the pngs, unless curated)
-docs/figures/*.png
+# Generated charts are rebuilt from run manifests; only curated media in docs/media/ is tracked
+docs/media/generated/*.png
 
 # OS / editor
 .DS_Store

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A tiny OpenAI-compatible streaming stub, for wiring only.
 
-This exists so a student can run the gateway and the harness end to end on a laptop
+This exists so the gateway and the harness can run end to end on a laptop
 without a GPU: it speaks the same ``/v1/chat/completions`` streaming shape vLLM does,
 so the gateway forwards to it and the harness measures it. It is emphatically **not**
 GLM-5.2 and its latency is **not** a serving benchmark. It streams a fixed number of

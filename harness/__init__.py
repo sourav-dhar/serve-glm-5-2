@@ -1,6 +1,6 @@
 """The load-test harness.
 
-A small, dependency-light way to produce the one metric this project is graded on:
+A small, dependency-light way to produce the metric this study reports:
 goodput versus offered load, and the concurrency ceiling where goodput crosses the
 SLO. It drives an OpenAI-compatible endpoint, measures TTFT / ITL / end-to-end
 latency per request, and reports attainment against the SLO in ``loadtest/slo.yaml``.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render the goodput-versus-throughput figure from a harness run.
 
-This is the graded picture of the whole project. It plots two curves against offered
+This is the central picture of the study. It plots two curves against offered
 concurrency: raw output throughput (tokens per second the cluster completes) and
 goodput throughput (tokens per second from requests that met the SLO). The point the
 figure makes is that the two separate: past some load, throughput keeps climbing

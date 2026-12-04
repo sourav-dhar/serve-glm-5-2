@@ -4,7 +4,7 @@ This is the single source of truth for the plan and progress. One work package (
 
 **Status values:** todo · in-progress · in-review · done · proxy-done · parked · blocked
 
-**Tiers** (the `tier:*` issue labels): **T0** no GPU (CPU only) · **T1** rehearsal on 1×L4 · **T2** proxy tier: 1×H200, 1×B200 and small multi-GPU (2×H200) · **T3** GLM-5.3 anchor on 8×H200.
+**Tiers** (`tier:*` labels) are defined once, in [the research plan](research-plan.md#tiers).
 
 **Next up:** WP-03. Then work through the phases in order. $0 WPs can run in parallel with paid ones.
 
@@ -105,7 +105,7 @@ See `docs/budget/ledger.csv` (created in WP-07). Total to date: $0.
   - The vLLM recipe needs `--tokenizer-mode glm5_next`, `VLLM_USE_RUST_FRONTEND=1` and a build containing PR #62424. Use ≥ v0.29 (FlashMLA OOM fix).
   - NVFP4: the NVIDIA checkpoint is SGLang-only; vLLM uses `Inferact/GLM-5.3-NVFP4`.
 - **Proxies.**
-  - `zai-org/GLM-4.7-Flash`: BF16 only (58 GiB), MIT, MTP. It has the **same tokenizer and `glm47` parsers as GLM-5.3** and fits on 1×H200. It is the **primary proxy**.
+  - `zai-org/GLM-4.7-Flash`: BF16 only (58 GiB), MIT, MTP. It has the **identical `tokenizer.json` and the same `glm47` tool-call parser as GLM-5.3** (its reasoning parser is `glm45`; see FACTS §1) and fits on 1×H200. It is the **primary proxy**.
   - `Qwen/Qwen3.6-35B-A3B-FP8` plus `nvidia/Qwen3.6-35B-A3B-NVFP4`: the NVFP4 is mixed precision with a BF16 parent. Use it **only** for the weight-precision study and a secondary capacity curve. Its linear-attention hybrid behaves differently for prefix caching and KV.
 - **Why H200 for the proxy.** It gives ≈ 2.2× more memory bandwidth per dollar than L40S, which is what decode needs. It is the same SKU and uses the same kernels as the anchor.
 - **Transfer domain.** At 512 + 256 tokens, GLM-5.3's top-2048 sparse attention covers every token. Short-workload results can plausibly transfer from the proxy. Long-prompt and long-context findings stay **proxy-only**.
@@ -224,7 +224,7 @@ See `docs/budget/ledger.csv` (created in WP-07). Total to date: $0.
   - Add `docs/prereg/TEMPLATE.md`. Each study's preregistration is frozen before its paid run.
   - **FACTS.md, section by section** (every row keeps its label and source):
     - **§0:** "MEASURE" means "carries a run ID". Add MODEL and PROXY.
-    - **§1/§1.1:** GLM-5.3 facts and licence. Keep the 5.2 rows, labelled.
+    - **§1:** GLM-5.3 facts and licence. Keep the 5.2 rows, labelled.
     - **§1.2:** hosted prices move to a data file read by the analysis (replacing `analysis/cost_per_goodput.py:37-38`). Persist the input/output mix.
     - **§2:** add L4, L40S, B300 and RTX PRO 6000. Keep the dense-vs-sparse caveat.
     - **§3 CALC:**
@@ -239,7 +239,7 @@ See `docs/budget/ledger.csv` (created in WP-07). Total to date: $0.
   - **SPEC.md.**
     - The Modal path becomes primary; K8s/KEDA/KServe/Ray become validated reference designs.
     - Fix "MIT weights".
-    - Results come from manifests (§2.6). Spike criteria as above (§2.7).
+    - Results come from manifests (SPEC §2, item 6). Spike criteria as above (SPEC §2, item 7).
     - Add new tree entries: `modal_app/`, `studies/`, `book/`, `docs/cookbook/`, `docs/wp/`, `docs/prereg/`, `docs/budget/`, `tests/fixtures/`.
     - Add a **book chapter → WP → evidence map**: the 24 SPEC chapters adapted, plus 4 study chapters (MTP crossover, ablations, cost accounting on Modal, proxy transfer).
     - Unify `docs/figures/` and `docs/media/`.
