@@ -543,6 +543,454 @@ def banned_word_lines(text: str) -> list[int]:
 
 
 # ---------------------------------------------------------------------------------------------
+# Table shape, first cells, pinned phrases
+# ---------------------------------------------------------------------------------------------
+
+
+def cell_count_errors(text: str, where: str) -> list[str]:
+    """Data rows whose number of cells differs from the header's (outside code fences)."""
+    return [
+        f"{where}: table at line {t.line}: row '{row[0][:40] if row else ''}' has {len(row)} "
+        f"cells, the header has {len(t.header)}"
+        for t in tables(text)
+        for row in t.rows
+        if len(row) != len(t.header)
+    ]
+
+
+def first_cells_missing(sec: str, ids: Iterable[str]) -> list[str]:
+    """Ids (``WP-15``) that are not the start of the FIRST cell of some table row in ``sec``.
+
+    Naming an id in another row (a comparator, a note) does not count.
+    """
+    firsts = [row[0] for t in tables(sec) for row in t.rows if row]
+    return [
+        i for i in ids if not any(re.match(rf"{re.escape(i)}(?![0-9a-z])", cell) for cell in firsts)
+    ]
+
+
+def missing_phrases(text: str, phrases: Iterable[str]) -> list[str]:
+    """Phrases absent from ``text``. Both sides go through ``plain`` and are lower-cased, so
+    emphasis, code ticks, wrapping and case do not matter."""
+    haystack = plain(text).lower()
+    return [p for p in phrases if plain(p).lower() not in haystack]
+
+
+def forbidden_matches(text: str, patterns: Iterable[str], where: str) -> list[str]:
+    """Messages for every regex in ``patterns`` that matches the plain text (case-insensitive)."""
+    flat = collapse(re.sub(r"[#*`]", "", text))  # unlike ``plain`` this keeps ">" in ">= 0.29"
+    return [
+        f"{where}: matches forbidden /{rx}/"
+        for rx in patterns
+        if re.search(rx, flat, re.IGNORECASE)
+    ]
+
+
+# ---------------------------------------------------------------------------------------------
+# Hosted prices: row and column agreement with FACTS 1.2
+# ---------------------------------------------------------------------------------------------
+
+PRICE_BASE_KEYS = ("usd_per_million_input", "usd_per_million_output")
+
+
+def money_prefix(cell: str) -> float | None:
+    """The dollar amount a cell starts with (``$1.40``, ``$0.26 per million``), else None."""
+    m = re.match(r"\s*\$?(\d+(?:\.\d+)?)", cell.replace(",", ""))
+    return float(m.group(1)) if m else None
+
+
+def price_errors(data: dict[str, Any], sec: str) -> list[str]:
+    """Differences between data/hosted_prices.json and the FACTS section 1.2 tables.
+
+    * Each entry needs one row of the table with Input and Output columns that carries the
+      entry's source URL and whose Input cell equals ``usd_per_million_input`` and whose Output
+      cell equals ``usd_per_million_output`` (so a swap of the two columns is detected).
+    * Each other ``usd_per_million_<thing>`` needs a REF row, in a table with Value and Label
+      columns, whose first cell starts with the thing's name (``cache_read`` -> ``Cache-read``),
+      that carries the source URL, and whose Value cell starts with that amount.
+    """
+    found = tables(sec)
+    price_tables = [t for t in found if "Input" in t.header and "Output" in t.header]
+    value_tables = [t for t in found if "Value" in t.header and "Label" in t.header]
+    errors: list[str] = []
+    if not price_tables:
+        errors.append("FACTS 1.2 has no table with Input and Output columns")
+    for p in data["prices"]:
+        url = p["source"].rstrip("/")
+        want_in, want_out = float(p["usd_per_million_input"]), float(p["usd_per_million_output"])
+        ok = False
+        for t in price_tables:
+            i, o = t.header.index("Input"), t.header.index("Output")
+            for row in t.rows:
+                if len(row) != len(t.header) or url not in " ".join(row):
+                    continue
+                got_in, got_out = money_prefix(row[i]), money_prefix(row[o])
+                ok = ok or (
+                    got_in is not None
+                    and got_out is not None
+                    and abs(got_in - want_in) < 1e-9
+                    and abs(got_out - want_out) < 1e-9
+                )
+        if not ok:
+            errors.append(
+                f"{p['provider']}: no row with its source URL has Input {want_in} and Output "
+                f"{want_out} in those columns"
+            )
+        for key, value in p.items():
+            if not key.startswith("usd_per_million_") or key in PRICE_BASE_KEYS:
+                continue
+            thing = key.removeprefix("usd_per_million_")
+            name = re.compile(r"[ -]".join(map(re.escape, thing.split("_"))), re.IGNORECASE)
+            stated = [
+                money_prefix(row[t.header.index("Value")])
+                for t in value_tables
+                for row in t.rows
+                if len(row) == len(t.header)
+                and name.match(row[0])
+                and row[t.header.index("Label")] == "REF"
+                and url in " ".join(row)
+            ]
+            if not any(s is not None and abs(s - float(value)) < 1e-9 for s in stated):
+                errors.append(
+                    f"{p['provider']}: no REF row named '{thing}' with its source URL states "
+                    f"{key}={value} in the Value column (it states {stated})"
+                )
+    return errors
+
+
+# ---------------------------------------------------------------------------------------------
+# CALC recomputation
+# ---------------------------------------------------------------------------------------------
+
+_EQUATION = re.compile(r"([\d,.\s×*+−/()]+)=\s*(\d[\d,]*(?:\.\d+)?)")
+_SAFE_EXPR = re.compile(r"^[\d.+\-*/() ]+$")
+
+
+def _number(text: str) -> float:
+    return float(text.replace(",", ""))
+
+
+def _decimals(text: str) -> int:
+    return len(text.split(".")[1]) if "." in text else 0
+
+
+def equation_results(text: str) -> list[tuple[str, str, float | None]]:
+    """(left side, stated result, recomputed left side) for each ``expression = number`` found.
+
+    The left side is the run of digits, operators (``× * + − /``) and parentheses just before an
+    equals sign. A left side that is not a plain arithmetic expression (unbalanced parentheses,
+    a chained equality) gives ``None`` and is skipped by the caller.
+    """
+    out: list[tuple[str, str, float | None]] = []
+    for line in URL.sub(" ", text).splitlines():
+        for m in _EQUATION.finditer(line):
+            left = m.group(1).strip().lstrip(",.)").strip()
+            if not re.search(r"\d", left):
+                continue
+            expr = left.replace("×", "*").replace("−", "-").replace(",", "")
+            value: float | None = None
+            if _SAFE_EXPR.match(expr) and re.search(r"[+\-*/]", expr):
+                try:
+                    value = float(eval(expr, {"__builtins__": {}}, {}))  # noqa: S307
+                except (SyntaxError, ZeroDivisionError, TypeError):
+                    value = None
+            out.append((left, m.group(2), value))
+    return out
+
+
+def equation_errors(text: str, where: str) -> list[str]:
+    """Stated results that differ from the recomputed left side beyond the rounding of the
+    stated number's last decimal."""
+    errors = []
+    for left, stated, value in equation_results(text):
+        if value is None:
+            continue
+        tolerance = 0.5 * 10 ** -_decimals(stated) * (1 + 1e-9)
+        if abs(value - _number(stated)) > tolerance:
+            errors.append(f"{where}: '{left} = {stated}' recomputes to {value:g}")
+    return errors
+
+
+_GIB = re.compile(r"([\d,]{9,}) B(?: = [\d.]+ TB)?\s*(?:=|\()\s*([\d,]+\.\d+) GiB")
+
+
+def gib_errors(text: str, where: str) -> list[str]:
+    """``<bytes> B = <x> GiB`` and ``<bytes> B (<x> GiB)`` pairs that disagree (GiB = 2**30)."""
+    errors = []
+    for m in _GIB.finditer(text):
+        got = _number(m.group(1)) / 2**30
+        if abs(got - _number(m.group(2))) > 0.5 * 10 ** -_decimals(m.group(2)) * (1 + 1e-9):
+            errors.append(f"{where}: {m.group(1)} B is {got:.2f} GiB, not {m.group(2)}")
+    return errors
+
+
+def _rows(text: str, header_has: str) -> list[tuple[Table, list[str]]]:
+    return [
+        (t, row)
+        for t in tables(text)
+        if header_has in t.header
+        for row in t.rows
+        if len(row) == len(t.header)
+    ]
+
+
+def _dollar(cell: str) -> float | None:
+    m = re.search(r"\$(\d+(?:\.\d+)?)", cell.replace(",", ""))
+    return float(m.group(1)) if m else None
+
+
+def modal_rate_errors(text: str) -> list[str]:
+    """Per-second rate x 3,600 must give the per-hour rate, and the 1 x and 8 x node rows must be
+    the per-GPU hourly rate times the count (all read from the text)."""
+    errors: list[str] = []
+    hourly: dict[str, float] = {}
+    for t, row in _rows(text, "Per hour"):
+        rate = re.search(r"\$(0\.\d+) per GPU-second", row[1])
+        per_hour = _dollar(row[t.header.index("Per hour")])
+        if rate and per_hour is not None:
+            hourly[row[0]] = per_hour
+            if round(float(rate.group(1)) * 3600, 2) != per_hour:
+                errors.append(
+                    f"{row[0]}: {rate.group(1)} x 3,600 = {float(rate.group(1)) * 3600:.4f}, "
+                    f"not {per_hour}"
+                )
+    for _, row in _rows(text, "Value"):
+        m = re.match(r"(\d+) × (\w+) node rate", row[0])
+        if not m or m.group(2) not in hourly:
+            continue
+        want = round(int(m.group(1)) * hourly[m.group(2)], 2)
+        got = _dollar(row[1])
+        if got != want:
+            errors.append(f"{row[0]}: states {got}, {m.group(1)} x {hourly[m.group(2)]} = {want}")
+    for gpu in ("H200", "B200"):
+        if gpu not in hourly:
+            errors.append(f"no {gpu} per-GPU hourly rate found in the Modal rates table")
+    return errors
+
+
+def hosted_cost_errors(text: str, prompt_tokens: int, output_tokens: int) -> list[str]:
+    """The blended price and the cost per million output tokens, recomputed from the Z.ai list
+    price row of FACTS 1.2 and the reference request shape (512-in / 256-out)."""
+    price_row = next(
+        (
+            (t, row)
+            for t, row in _rows(text, "Input")
+            if "Output" in t.header and row[0].startswith("Z.ai first-party list price, GLM-5.3")
+        ),
+        None,
+    )
+    if price_row is None:
+        return ["FACTS 1.2 has no Z.ai first-party list price row for GLM-5.3"]
+    t, row = price_row
+    p_in, p_out = _dollar(row[t.header.index("Input")]), _dollar(row[t.header.index("Output")])
+    assert p_in is not None and p_out is not None
+    blended = (prompt_tokens * p_in + output_tokens * p_out) / (prompt_tokens + output_tokens)
+    per_output = prompt_tokens / output_tokens * p_in + p_out
+    wanted = {
+        "Blended price at the reference mix": blended,
+        "Hosted cost per million OUTPUT tokens": per_output,
+    }
+    errors = []
+    for prefix, expected in wanted.items():
+        found = [r for _, r in _rows(text, "Value") if r[0].startswith(prefix)]
+        if not found:
+            errors.append(f"FACTS 1.2 has no row starting '{prefix}'")
+        for r in found:
+            if _dollar(r[1]) != round(expected, 2):
+                errors.append(f"'{prefix}': states {_dollar(r[1])}, recomputes to {expected:.4f}")
+    return errors
+
+
+def weight_errors(text: str) -> list[str]:
+    """The weight-size rows of FACTS 3: census sum, reconciliation, 4-bit, BF16 and GLM-4.7-Flash
+    arithmetic, recomputed from the numbers each row shows."""
+    rows = {r[0]: r for _, r in _rows(text, "Arithmetic and source")}
+    errors: list[str] = []
+
+    def row(prefix: str) -> list[str] | None:
+        found = next((r for k, r in rows.items() if k.startswith(prefix)), None)
+        if found is None:
+            errors.append(f"FACTS 3 has no weight row starting '{prefix}'")
+        return found
+
+    def bytes_of(cell: str) -> float:
+        return _number(cell.split(" B")[0])
+
+    if r := row("The same, from the Hub's tensor census"):
+        m = re.match(r"([\d,]+) × 1 \+ ([\d,]+) × 2 \+ ([\d,]+) × 4", r[3])
+        if not m:
+            errors.append("census row: cannot find 'a × 1 + b × 2 + c × 4'")
+        else:
+            a, b, c = (_number(x) for x in m.groups())
+            if a + 2 * b + 4 * c != bytes_of(r[1]):
+                errors.append(f"census row: sum is {a + 2 * b + 4 * c:,.0f}, not {r[1]}")
+    if r := row("Reconciling the census"):
+        m = re.match(r"([\d,]+) − ([\d,]+) = ([\d,]+) = ([\d,]+) \([^)]*\) \+ ([\d,]+)", r[3])
+        if not m:
+            errors.append("reconciliation row: cannot find 'A − B = C = D (...) + E'")
+        else:
+            a, b, c, d, e = (_number(x) for x in m.groups())
+            if a - b != c or d + e != c or bytes_of(r[1]) != c:
+                errors.append(
+                    f"reconciliation row: {a:,.0f} − {b:,.0f} = {c:,.0f} = {d:,.0f} + {e:,.0f}?"
+                )
+    if r := row("Naive 4-bit arithmetic"):
+        m = re.match(r"([\d,]+) × 0\.5 byte", r[3])
+        gb = re.match(r"([\d.]+) GB = ([\d.]+) GiB", r[1])
+        if not (m and gb):
+            errors.append("4-bit row: cannot find 'N × 0.5 byte' and 'X GB = Y GiB'")
+        else:
+            size = _number(m.group(1)) * 0.5
+            if round(size / 1e9, 1) != float(gb.group(1)) or round(size / 2**30, 1) != float(
+                gb.group(2)
+            ):
+                errors.append(
+                    f"4-bit row: {size:,.0f} B is {size / 1e9:.1f} GB, {size / 2**30:.1f} GiB"
+                )
+    if r := row("GLM-5.3 BF16"):
+        m = re.match(r"([\d,]+) × 2 bytes", r[3])
+        if not m or _number(m.group(1)) * 2 != bytes_of(r[1]):
+            errors.append(f"BF16 row: parameters × 2 bytes does not give {r[1][:20]}")
+        tb = re.search(r"= ([\d.]+) TB", r[1])
+        if tb and abs(float(tb.group(1)) - bytes_of(r[1]) / 1e12) > 0.0005 + 1e-9:
+            errors.append(f"BF16 row: {bytes_of(r[1]):,.0f} B is {bytes_of(r[1]) / 1e12:.3f} TB")
+    if r := row("GLM-4.7-Flash BF16"):
+        m = re.match(r"([\d,]+) BF16 parameters × 2 bytes = ([\d,]+) B", r[3])
+        if not m or _number(m.group(1)) * 2 != _number(m.group(2)):
+            errors.append("GLM-4.7-Flash row: parameters × 2 bytes does not give the stated bytes")
+    return errors
+
+
+def kv_errors(text: str) -> list[str]:
+    """Latent, indexer and total KV bytes per token, recomputed from the layer counts they cite."""
+    rows = {r[0]: r for _, r in _rows(text, "Arithmetic")}
+    errors: list[str] = []
+
+    def row(prefix: str) -> list[str] | None:
+        found = next((r for k, r in rows.items() if k.startswith(prefix)), None)
+        if found is None:
+            errors.append(f"FACTS 3 has no KV row starting '{prefix}'")
+        return found
+
+    latent = indexer = None
+    r = row("Latent KV values per token")
+    if r:
+        m = re.search(
+            r"`kv_lora_rank`\s*(\d+)\s*\+\s*`qk_rope_head_dim`\s*(\d+)\)\s*=\s*(\d+) per layer"
+            r"\s*×\s*(\d+) layers",
+            r[3],
+        )
+        if not m:
+            errors.append("Latent KV row: cannot find 'rank + rope = N per layer × L layers'")
+        else:
+            a, b, per_layer, layers = (int(x) for x in m.groups())
+            latent = per_layer * layers
+            if a + b != per_layer:
+                errors.append(f"Latent KV row: {a} + {b} is {a + b}, not {per_layer}")
+            if _number(r[1]) != latent:
+                errors.append(f"Latent KV row: {per_layer} × {layers} = {latent}, not {r[1]}")
+    r = row("Indexer key values per token")
+    if r:
+        m = re.search(r"`index_head_dim`\s*(\d+)\s*×\s*(\d+) layers", r[3])
+        if not m:
+            errors.append("Indexer row: cannot find 'index_head_dim N × L layers'")
+        else:
+            indexer = int(m.group(1)) * int(m.group(2))
+            if _number(r[1]) != indexer:
+                errors.append(f"Indexer row: states {r[1]}, recomputes to {indexer}")
+    if latent is None or indexer is None:
+        return errors
+    for prefix, base in (
+        ("Latent KV bytes per token", latent),
+        ("Indexer bytes per token", indexer),
+        ("Total KV bytes per token", latent + indexer),
+    ):
+        r = row(prefix)
+        if not r:
+            continue
+        pairs = re.findall(r"([\d,]+) B(?: \(([\d.]+) KiB\))?", r[1])
+        if len(pairs) != 2:
+            errors.append(f"{prefix}: expected a BF16 and an FP8 value, found {pairs}")
+            continue
+        for (stated, kib), width in zip(pairs, (2, 1), strict=True):
+            if _number(stated) != base * width:
+                errors.append(f"{prefix}: {base} × {width} = {base * width}, not {stated}")
+            elif kib and abs(float(kib) - base * width / 1024) > 0.5 * 10 ** -_decimals(kib) + 1e-9:
+                errors.append(f"{prefix}: {stated} B is {base * width / 1024:.2f} KiB, not {kib}")
+    return errors
+
+
+# ---------------------------------------------------------------------------------------------
+# ROADMAP and lab-coverage consistency
+# ---------------------------------------------------------------------------------------------
+
+COVERAGE_STATUSES = ("todo", "in-progress", "done", "proxy-done", "parked", "blocked")
+COVERAGE_PARTS = {"L": "L (private plan)", "D": "D (starter defects)", "X": "X (beyond plan)"}
+
+
+def coverage_count_errors(text: str) -> list[str]:
+    """The Counts table of docs/lab-coverage.md against the counts recomputed from its rows."""
+    counts: dict[str, dict[str, int]] = {p: dict.fromkeys(COVERAGE_STATUSES, 0) for p in "LDX"}
+    seen: set[str] = set()
+    errors: list[str] = []
+    for t in tables(text):
+        if t.header[:1] != ["ID"]:
+            continue
+        for row in t.rows:
+            m = re.fullmatch(r"([LDX])-\d+", row[0])
+            if not m:
+                continue
+            if row[0] in seen:
+                errors.append(f"{row[0]} appears twice")
+            seen.add(row[0])
+            status = row[-1].strip()
+            if status not in COVERAGE_STATUSES:
+                errors.append(f"{row[0]}: unknown status '{status}'")
+            else:
+                counts[m.group(1)][status] += 1
+    table = next((t for t in tables(text) if t.header[:2] == ["Part", "Rows"]), None)
+    if table is None:
+        return [*errors, "lab-coverage.md has no Counts table (Part | Rows | ...)"]
+    shown = {r[0]: [int(x) for x in r[1:]] for r in table.rows}
+    total = [0] * (1 + len(COVERAGE_STATUSES))
+    for part, label in COVERAGE_PARTS.items():
+        expected = [sum(counts[part].values()), *(counts[part][s] for s in COVERAGE_STATUSES)]
+        total = [a + b for a, b in zip(total, expected, strict=True)]
+        if shown.get(label) != expected:
+            errors.append(f"Counts row '{label}' shows {shown.get(label)}, rows give {expected}")
+    if shown.get("Total") != total:
+        errors.append(f"Counts row 'Total' shows {shown.get('Total')}, rows give {total}")
+    return errors
+
+
+def roadmap_status_errors(text: str, session_note_exists: Callable[[str], bool]) -> list[str]:
+    """ROADMAP status table: a WP-03 row exists, statuses are known, and every ``done`` row names
+    a session note (a ``docs/sessions/*.md`` path) that exists."""
+    table = next((t for t in tables(text) if t.header[:1] == ["WP"] and "Status" in t.header), None)
+    if table is None:
+        return ["ROADMAP has no status table (header starts with 'WP')"]
+    s, n = table.header.index("Status"), table.header.index("Session note")
+    errors: list[str] = []
+    ids = [row[0] for row in table.rows]
+    if "WP-03" not in ids:
+        errors.append("the ROADMAP status table has no WP-03 row")
+    for row in table.rows:
+        status = row[s]
+        if status not in ("todo", "in-progress", "done", "blocked", "parked"):
+            errors.append(f"{row[0]}: unknown status '{status}'")
+        if status == "done":
+            paths = re.findall(r"docs/sessions/[\w.\-]+\.md", row[n])
+            if not paths:
+                errors.append(f"{row[0]} is done but names no docs/sessions/*.md note")
+            errors += [
+                f"{row[0]} is done but {p} does not exist"
+                for p in paths
+                if not session_note_exists(p)
+            ]
+    return errors
+
+
+# ---------------------------------------------------------------------------------------------
 # AST fingerprints: WP-03 may change docstrings only
 # ---------------------------------------------------------------------------------------------
 

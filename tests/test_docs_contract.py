@@ -35,22 +35,35 @@ from docs_contract_helpers import (
     Table,
     ast_fixture_hashes,
     banned_word_lines,
+    cell_count_errors,
     claim_type_errors,
     collapse,
+    coverage_count_errors,
     definition_errors,
     docstring_stripped_hash,
     empty_cell_errors,
+    equation_errors,
+    equation_results,
+    first_cells_missing,
+    forbidden_matches,
+    gib_errors,
     glm_5_2_errors,
     has_arithmetic,
     headings,
+    hosted_cost_errors,
+    kv_errors,
     label_count_errors,
     label_errors,
     label_rows,
     lines_of,
+    missing_phrases,
+    modal_rate_errors,
     numbered_section,
     numeric_tables_in_fences,
     plain,
+    price_errors,
     remove_phrase,
+    roadmap_status_errors,
     section,
     section_with,
     slo_mismatches,
@@ -58,6 +71,7 @@ from docs_contract_helpers import (
     table_format_errors,
     tables,
     value_cell,
+    weight_errors,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -169,6 +183,13 @@ def replace_once(text: str, old: str, new: str) -> str:
     return text.replace(old, new, 1)
 
 
+def delete_line(text: str, prefix: str) -> str:
+    """``text`` without the first line that starts with ``prefix``."""
+    lines = text.splitlines()
+    del lines[line_index(text, prefix)]
+    return "\n".join(lines) + "\n"
+
+
 def wrap_table_in_fence(text: str, header_prefix: str) -> str:
     """``text`` with the table whose header line starts with ``header_prefix`` put in a fence."""
     lines = text.splitlines()
@@ -277,6 +298,17 @@ def test_calc_allow_list_names_real_rows() -> None:
     names = {row[0] for _, row, _ in label_rows(facts())}
     stale = [k for k in CALC_NO_ARITHMETIC_OK if k not in names]
     assert not stale, f"CALC_NO_ARITHMETIC_OK lists rows that no longer exist: {stale}"
+
+
+def test_calc_allow_list_entries_carry_a_reason() -> None:
+    """The allow-list is empty today. An entry is a promise that a CALC row needs no arithmetic,
+    so it must say why (a bare entry is a way to silence the check)."""
+    weak = [k for k, why in CALC_NO_ARITHMETIC_OK.items() if len(why.split()) < 5]
+    assert not weak, f"give each CALC_NO_ARITHMETIC_OK entry a reason of five words or more: {weak}"
+    assert CALC_NO_ARITHMETIC_OK == {}, (
+        "CALC_NO_ARITHMETIC_OK is empty by design; if an entry is really needed, say so in the "
+        "review record and update this test with the entry and its reason"
+    )
 
 
 # --- run-ID and value-cell rules on small tables ------------------------------------------------
@@ -1043,37 +1075,6 @@ def test_hosted_prices_file_has_the_agreed_shape() -> None:
         assert is_iso_date(p["retrieved_at"]), f"{where}.retrieved_at must be an ISO date"
 
 
-def prices_without_a_matching_facts_row(data: dict[str, Any], sec: str) -> list[str]:
-    """Price entries with no table row in the section that agrees with them.
-
-    A row agrees when it contains the entry's source URL and has one cell equal to the input
-    price and another equal to the output price (a leading ``$`` is ignored), so swapping two
-    prices, or changing one to a number that happens to appear elsewhere, is detected.
-    """
-    rows = [line for line in sec.splitlines() if line.lstrip().startswith("|")]
-
-    def cell_values(row: str) -> set[float]:
-        values: set[float] = set()
-        for cell in row.strip().strip("|").split("|"):
-            m = re.fullmatch(r"\s*\$?(\d+(?:\.\d+)?)\s*", cell.replace(",", ""))
-            if m:
-                values.add(float(m.group(1)))
-        return values
-
-    missing = []
-    for p in data["prices"]:
-        want_in, want_out = float(p["usd_per_million_input"]), float(p["usd_per_million_output"])
-        ok = any(
-            p["source"].rstrip("/") in row
-            and any(abs(v - want_in) < 1e-9 for v in cell_values(row))
-            and any(abs(v - want_out) < 1e-9 for v in cell_values(row))
-            for row in rows
-        )
-        if not ok:
-            missing.append(f"{p['provider']} (in {want_in}, out {want_out})")
-    return missing
-
-
 def facts_section_1_2() -> str:
     sec = section(read("FACTS.md"), lambda h: re.search(r"\b1\.2\b", h.title) is not None)
     assert sec is not None, "FACTS.md needs a heading containing '1.2' (hosted prices)"
@@ -1082,13 +1083,8 @@ def facts_section_1_2() -> str:
 
 def test_hosted_prices_agree_with_facts_section_1_2() -> None:
     data = load_prices()
-    bad = prices_without_a_matching_facts_row(data, facts_section_1_2())
-    assert not bad, f"no FACTS 1.2 table row agrees (input, output and source URL) with: {bad}"
-    shown = {float(x) for x in re.findall(r"\d+\.\d+", facts_section_1_2().replace(",", ""))}
-    for p in data["prices"]:
-        for k, v in p.items():
-            if k.startswith("usd_per_million_") and not any(abs(v - s) < 1e-9 for s in shown):
-                raise AssertionError(f"{p['provider']} {k}={v} is not written in FACTS 1.2")
+    bad = price_errors(data, facts_section_1_2())
+    assert not bad, f"FACTS 1.2 disagrees with {PRICE_FILE} by row and column: {bad}"
     facts = read("FACTS.md")
     urls = {p["source"] for p in data["prices"]}
     absent = sorted(u for u in urls if u.rstrip("/") not in facts)
@@ -1099,7 +1095,7 @@ def test_price_agreement_check_detects_a_swapped_price() -> None:
     """Meta-test (code review): swapping two outputs must be reported, not tolerated."""
     data = load_prices()
     sec = facts_section_1_2()
-    assert prices_without_a_matching_facts_row(data, sec) == []
+    assert price_errors(data, sec) == []
     swapped = json.loads(json.dumps(data))
     outs = [p for p in swapped["prices"] if "OpenRouter" in p["provider"]]
     assert len(outs) >= 2, "the file needs at least two OpenRouter rows for this meta-test"
@@ -1107,7 +1103,40 @@ def test_price_agreement_check_detects_a_swapped_price() -> None:
         outs[1]["usd_per_million_output"],
         outs[0]["usd_per_million_output"],
     )
-    assert len(prices_without_a_matching_facts_row(swapped, sec)) >= 2
+    assert len(price_errors(swapped, sec)) >= 2
+
+
+def test_meta_input_and_output_swapped_inside_a_facts_row_is_reported() -> None:
+    """Mutation (second review): Input and Output exchanged within one FACTS row. The values are
+    still in the row, so only a per-column check sees it."""
+    sec = facts_section_1_2()
+    row = "| Z.ai first-party list price, GLM-5.3 | $1.40 | $4.40 |"
+    swapped = replace_once(sec, row, "| Z.ai first-party list price, GLM-5.3 | $4.40 | $1.40 |")
+    assert price_errors(load_prices(), swapped) != []
+
+
+def test_meta_cache_read_price_mismatch_is_reported_both_ways() -> None:
+    """Mutation (second review): the cache-read price differs between FACTS and the JSON. The
+    other number ($0.27, the CALC row) is written in the section, so only a per-row check sees
+    it."""
+    data = load_prices()
+    sec = facts_section_1_2()
+    assert any("usd_per_million_cache_read" in p for p in data["prices"]), "needs a cache entry"
+    facts_27 = replace_once(
+        sec, "| $0.26 per million input tokens | REF |", "| $0.27 per million input tokens | REF |"
+    )
+    assert any("cache_read" in e for e in price_errors(data, facts_27))
+    json_27 = json.loads(json.dumps(data))
+    for p in json_27["prices"]:
+        if "usd_per_million_cache_read" in p:
+            p["usd_per_million_cache_read"] = 0.27
+    assert any("cache_read" in e for e in price_errors(json_27, sec))
+
+
+def test_meta_changed_hosted_input_price_in_the_json_is_reported() -> None:
+    data = json.loads(json.dumps(load_prices()))
+    data["prices"][0]["usd_per_million_input"] = 1.5
+    assert price_errors(data, facts_section_1_2()) != []
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1151,7 +1180,24 @@ def test_research_plan_has_the_transfer_domain_section() -> None:
 def test_matched_control_table_covers_each_study(wp: str) -> None:
     sec = section_with(plan(), "Matched control")
     assert sec is not None, "research-plan.md needs a heading containing 'Matched control'"
-    assert re.search(rf"{wp}(?![0-9a-z])", sec), f"the Matched control section must name {wp}"
+    assert first_cells_missing(sec, [wp]) == [], (
+        f"the Matched control table needs its own row, with {wp} at the start of the first "
+        "cell (naming it in another row does not count)"
+    )
+
+
+@pytest.mark.parametrize("wp", ["WP-15", "WP-23c", "WP-14", "WP-23e"])
+def test_meta_deleted_matched_control_row_is_reported(wp: str) -> None:
+    """Deleting one study's row must fail even where another row (WP-22 names WP-15 and WP-23c)
+    still mentions it."""
+    text = plan()
+    sec = section_with(text, "Matched control") or ""
+    assert first_cells_missing(sec, STUDY_WPS) == []
+    mutated = delete_line(text, f"| {wp} ")
+    mutated_sec = section_with(mutated, "Matched control") or ""
+    if wp in ("WP-15", "WP-23c"):  # the WP-22 row still names these two
+        assert re.search(rf"{wp}(?![0-9a-z])", mutated_sec), "meta-test setup: no longer named"
+    assert first_cells_missing(mutated_sec, [wp]) == [wp]
 
 
 def test_matched_control_table_has_no_empty_cells() -> None:
@@ -1289,5 +1335,491 @@ def test_roadmap_points_at_facts_section_1_not_1_1() -> None:
 
 @pytest.mark.parametrize("rel", ["docs/innovations.md", "docs/prereg/TEMPLATE.md"])
 def test_no_result_numbers(rel: str) -> None:
-    hits = re.findall(r"\d+(?:\.\d+)?\s*(?:tok/s|tokens/s|ms|req/s)", read(rel))
+    hits = result_number_hits(read(rel))
     assert not hits, f"{rel} must not carry result numbers: {hits}"
+
+
+def result_number_hits(text: str) -> list[str]:
+    """Numbers with a unit (rates, milliseconds, seconds, percentages) or a dollar amount, outside
+    ``<placeholders>``."""
+    bare = re.sub(r"<[^<>\n]*>", "", text)
+    return [
+        m.group(0)
+        for m in re.finditer(r"\d+(?:\.\d+)?\s*(?:tok/s|tokens/s|ms|req/s|s|%)(?![\w/])|\$\d", bare)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "hits"),
+    [
+        ("p99 was 18 s", 1),
+        ("goodput of 96%", 1),
+        ("cost $4", 1),
+        ("812 tok/s and 2000 ms", 2),
+        ("a bound `<seconds, for example 20 s>`", 0),
+        ("three replicates; 5 samples; 1,000 completed observations", 0),
+    ],
+)
+def test_result_number_detector(text: str, hits: int) -> None:
+    assert len(result_number_hits(text)) == hits
+
+
+@pytest.mark.parametrize("rel", ["docs/innovations.md", "docs/prereg/TEMPLATE.md"])
+def test_meta_added_result_number_is_reported(rel: str) -> None:
+    text = read(rel)
+    assert result_number_hits(text) == []
+    for extra in ("p99 was 18 s", "goodput reached 96%", "it cost $4"):
+        assert result_number_hits(text + f"\n{extra}\n") != [], extra
+
+
+# ---------------------------------------------------------------------------------------------
+# 12. Second independent review: table shape, pinned wording, recomputed CALC values, bookkeeping
+#     Each checker is a pure function in docs_contract_helpers.py. Each meta-test mutates the real
+#     document text in memory (never on disk) and asserts the checker reports it.
+#     Left uncaught on purpose: an arbitrary edit of a Modal rate that keeps its per-second and
+#     per-hour figures consistent (the rate is a REF; `make preflight` checks the live price),
+#     and a different but internally consistent hosted price pair (the JSON and FACTS would both
+#     have to change, and each is a cited REF).
+# ---------------------------------------------------------------------------------------------
+
+TABLE_FILES = (
+    "FACTS.md",
+    "SPEC.md",
+    "docs/research-plan.md",
+    "docs/ROADMAP.md",
+    "docs/lab-coverage.md",
+    "docs/innovations.md",
+    "docs/prereg/TEMPLATE.md",
+)
+
+
+@pytest.mark.parametrize("rel", TABLE_FILES)
+def test_every_table_row_has_as_many_cells_as_its_header(rel: str) -> None:
+    errors = cell_count_errors(read(rel), rel)
+    assert not errors, "give every row exactly one cell per header column: " + "; ".join(errors)
+
+
+def test_meta_row_with_a_missing_cell_is_reported() -> None:
+    """The slip the second review found: a FACTS row one cell short of its header."""
+    text = facts()
+    assert cell_count_errors(text, "FACTS.md") == []
+    mutated = replace_once(text, "| 0.29.0 (history only) | REF |", "| REF |")
+    assert any("earlier version history" in e for e in cell_count_errors(mutated, "FACTS.md"))
+
+
+def test_meta_row_with_an_extra_cell_is_reported() -> None:
+    text = read("SPEC.md")
+    assert cell_count_errors(text, "SPEC.md") == []
+    mutated = replace_once(text, "| 04, 09, 17, 24, 25 |", "| 04 | 09, 17, 24, 25 |")
+    assert cell_count_errors(mutated, "SPEC.md") != []
+
+
+# --- pinned wording: each phrase must be in the named file or section ---------------------------
+
+FACTS_5_PHRASES = (
+    "The SLO term ttft_p95_ms (section 5.1, loadtest/slo.yaml) binds to TTFT (first-token)",
+    "every lower level in the sweep also passes",
+    "they are judged separately",
+    "admitted-request p99 latency stays within the SLO",
+    "the 429 fraction stays at or under the preregistered bound",
+    "time to recover to baseline SLO attainment after the burst ends stays within the "
+    "preregistered bound",
+    "no 5xx responses",
+    "completed (ok) requests plus timeouts censored at the timeout value",
+    "excluded from the latency percentiles",
+    "is a whole-request deadline that WP-04 enforces",
+    "per-operation timeout",
+)
+PLAN_PHRASES = (
+    "hard floor of 1,000 completed observations",
+    "at least 299 completed observations",
+    "three independent paired replicates",
+)
+PINNED: list[tuple[str, str | None, tuple[str, ...]]] = [
+    ("FACTS.md", "5", FACTS_5_PHRASES),
+    ("docs/research-plan.md", None, PLAN_PHRASES),
+    ("docs/ROADMAP.md", None, ("hard floor of 1,000 completed observations",)),
+    (
+        "docs/wp/WP-04.md",
+        None,
+        (
+            "completed (ok) requests plus timeouts censored at the timeout value",
+            "whole-request deadline",
+        ),
+    ),
+    ("FACTS.md", None, ("v0.34.0 or later (first release containing PR #62424)",)),
+    ("docs/research-plan.md", None, ("v0.34.0",)),
+    ("CLAUDE.md", None, ("v0.34.0",)),
+    ("docs/ROADMAP.md", None, ("v0.34.0",)),
+]
+
+
+def pinned_text(rel: str, number: str | None) -> str:
+    text = read(rel)
+    if number is None:
+        return text
+    sec = numbered_section(text, number)
+    assert sec is not None, f"{rel} needs a section numbered {number}"
+    return sec
+
+
+@pytest.mark.parametrize(("rel", "number", "phrases"), PINNED)
+def test_pinned_phrases_are_present(rel: str, number: str | None, phrases: tuple[str, ...]) -> None:
+    where = rel if number is None else f"{rel} section {number}"
+    absent = missing_phrases(pinned_text(rel, number), phrases)
+    assert not absent, f"{where} lost wording the study depends on: {absent}"
+
+
+@pytest.mark.parametrize(
+    ("rel", "number", "old", "new", "phrase"),
+    [
+        (
+            "FACTS.md",
+            "5",
+            "binds to **TTFT (first-token)**",
+            "binds to **TTFT-visible**",
+            FACTS_5_PHRASES[0],
+        ),
+        (
+            "FACTS.md",
+            "5",
+            "every lower level in the sweep also passes",
+            "every lower level also passes",
+            FACTS_5_PHRASES[1],
+        ),
+        (
+            "FACTS.md",
+            "5",
+            "admitted-request p99 latency stays within the SLO",
+            "admitted-request p99 latency stays near the SLO",
+            FACTS_5_PHRASES[3],
+        ),
+        (
+            "FACTS.md",
+            "5",
+            "the 429 fraction stays at or under the preregistered bound",
+            "the 429 fraction is reported",
+            FACTS_5_PHRASES[4],
+        ),
+        (
+            "FACTS.md",
+            "5",
+            "stays within the preregistered bound;\n  4.",
+            "is reported;\n  4.",
+            FACTS_5_PHRASES[5],
+        ),
+        ("FACTS.md", "5", "4. no 5xx responses", "4. few 5xx responses", FACTS_5_PHRASES[6]),
+        (
+            "FACTS.md",
+            "5",
+            "over **completed (`ok`) requests plus timeouts censored at the timeout value**",
+            "over **all admitted requests**",
+            FACTS_5_PHRASES[7],
+        ),
+        (
+            "FACTS.md",
+            "5",
+            "is a **whole-request deadline** that WP-04 enforces",
+            "is a per-read deadline that WP-04 enforces",
+            FACTS_5_PHRASES[9],
+        ),
+        (
+            "docs/research-plan.md",
+            None,
+            "**Hard floor of 1,000 completed observations**",
+            "**Floor of 1,000 completed observations**",
+            PLAN_PHRASES[0],
+        ),
+        (
+            "docs/research-plan.md",
+            None,
+            "at least 299 completed observations",
+            "at least 99 completed observations",
+            PLAN_PHRASES[1],
+        ),
+        (
+            "docs/research-plan.md",
+            None,
+            "three independent paired replicates",
+            "one independent paired replicate",
+            PLAN_PHRASES[2],
+        ),
+        (
+            "docs/ROADMAP.md",
+            None,
+            "hard floor of 1,000 completed observations",
+            "floor of 1,000 observations",
+            "hard floor of 1,000 completed observations",
+        ),
+        ("docs/ROADMAP.md", None, "v0.34.0", "v0.29.0", "v0.34.0"),
+        ("CLAUDE.md", None, "v0.34.0", "v0.29.0", "v0.34.0"),
+        ("docs/research-plan.md", None, "v0.34.0", "v0.29.0", "v0.34.0"),
+        (
+            "FACTS.md",
+            None,
+            "v0.34.0 or later (first release containing PR #62424)",
+            "v0.29.0 or later (first release containing PR #62424)",
+            "v0.34.0 or later (first release containing PR #62424)",
+        ),
+        (
+            "docs/wp/WP-04.md",
+            None,
+            "whole-request deadline",
+            "per-operation deadline",
+            "whole-request deadline",
+        ),
+    ],
+)
+def test_meta_weakened_pinned_wording_is_reported(
+    rel: str, number: str | None, old: str, new: str, phrase: str
+) -> None:
+    text = pinned_text(rel, number)
+    assert missing_phrases(text, [phrase]) == []
+    assert missing_phrases(replace_once(text, old, new), [phrase]) == [phrase]
+
+
+FLOOR_PATTERNS = (
+    r"v?0\.29(\.0)? (or|and) (later|newer|above)",
+    r">= ?v?0\.29",
+    r"at least v?0\.29",
+    r"minimum (version )?(of )?v?0\.29",
+)
+
+
+@pytest.mark.parametrize(
+    "rel", ["CLAUDE.md", "docs/ROADMAP.md", "docs/research-plan.md", "SPEC.md", "FACTS.md"]
+)
+def test_vllm_0_29_is_not_stated_as_the_floor(rel: str) -> None:
+    text = read(rel)
+    if rel == "FACTS.md":  # the history row quotes the recipe's generic floor on purpose
+        text = "\n".join(ln for ln in text.splitlines() if "earlier version history" not in ln)
+    errors = forbidden_matches(text, FLOOR_PATTERNS, rel)
+    assert not errors, f"the floor is v0.34.0 (first release with PR #62424): {errors}"
+    stray = [
+        no + 1
+        for no, ln in enumerate(text.splitlines())
+        if "0.29" in ln and not re.search(r"history|vllm-openai-rocm", ln)
+    ]
+    assert not stray, f"{rel}: 0.29 is mentioned outside history or the ROCm run at lines {stray}"
+
+
+def test_meta_a_0_29_floor_is_reported() -> None:
+    text = read("CLAUDE.md")
+    assert forbidden_matches(text, FLOOR_PATTERNS, "CLAUDE.md") == []
+    for phrase in ("an image of v0.29 or later", "vLLM >= 0.29.0", "at least v0.29.0"):
+        assert forbidden_matches(text + f"\n{phrase}\n", FLOOR_PATTERNS, "x") != [], phrase
+
+
+# --- CALC values recomputed from the numbers the documents state -------------------------------
+
+
+def slo_request() -> tuple[int, int]:
+    request = slo_yaml()["request"]
+    return int(request["prompt_tokens"]), int(request["output_tokens"])
+
+
+def test_facts_equations_recompute() -> None:
+    """Every ``expression = number`` in FACTS equals its left side, to the stated decimals."""
+    errors = equation_errors(facts(), "FACTS.md")
+    assert not errors, "; ".join(errors)
+    checked = [r for r in equation_results(facts()) if r[2] is not None]
+    assert len(checked) >= 8, f"only {len(checked)} equations were checked; the parser is blind"
+
+
+def test_facts_byte_counts_match_their_gib() -> None:
+    assert gib_errors(facts(), "FACTS.md") == []
+    assert len(re.findall(r"\d B(?: = [\d.]+ TB)?\s*(?:=|\()\s*[\d,]+\.\d+ GiB", facts())) >= 8
+
+
+def test_facts_modal_node_rates_follow_the_per_gpu_rates() -> None:
+    errors = modal_rate_errors(facts())
+    assert not errors, "; ".join(errors)
+
+
+def test_facts_hosted_cost_recomputes_from_the_list_price() -> None:
+    errors = hosted_cost_errors(facts(), *slo_request())
+    assert not errors, "; ".join(errors)
+
+
+def test_hosted_prices_mix_matches_the_reference_request() -> None:
+    prompt, output = slo_request()
+    mix = load_prices()["mix"]
+    assert abs(mix["input_share"] - prompt / (prompt + output)) < 1e-9
+    assert abs(mix["output_share"] - output / (prompt + output)) < 1e-9
+
+
+def test_facts_kv_bytes_per_token_recompute() -> None:
+    errors = kv_errors(facts())
+    assert not errors, "; ".join(errors)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("2 × 1.40 + 4.40 = 7.20", "2 × 1.40 + 4.40 = 7.30"),
+        ("(512 × 1.40 + 256 × 4.40) / 768 = 2.40", "(512 × 1.40 + 256 × 4.40) / 768 = 2.50"),
+        ("0.001386 × 3,600 = 4.9896", "0.001386 × 3,600 = 5.9896"),
+        ("328.34 / 141 = 2.33", "328.34 / 141 = 2.93"),
+    ],
+)
+def test_meta_wrong_stated_result_is_reported(old: str, new: str) -> None:
+    assert equation_errors(facts(), "FACTS.md") == []
+    assert equation_errors(replace_once(facts(), old, new), "FACTS.md") != []
+
+
+def test_facts_weight_arithmetic_recomputes() -> None:
+    errors = weight_errors(facts())
+    assert not errors, "; ".join(errors)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("751,226,191,872 × 1 + 2,103,729,152 × 2", "751,226,191,872 × 1 + 2,103,729,152 × 3"),
+        ("= 198,322,320 = 183,412,416", "= 198,322,320 = 183,412,417"),
+        ("753,329,940,480 × 0.5 byte", "753,329,940,480 × 0.6 byte"),
+        ("| 376.7 GB = 350.8 GiB |", "| 376.7 GB = 351.8 GiB |"),
+        ("753,329,940,480 × 2 bytes. The", "753,329,940,481 × 2 bytes. The"),
+        ("31,221,485,568 BF16 parameters", "31,221,485,569 BF16 parameters"),
+    ],
+)
+def test_meta_wrong_weight_arithmetic_is_reported(old: str, new: str) -> None:
+    assert weight_errors(facts()) == []
+    assert weight_errors(replace_once(facts(), old, new)) != []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("703.74 GiB (~704 GiB)", "713.74 GiB (~704 GiB)"),
+        ("62,444,175,504 B (58.16 GiB)", "62,444,175,504 B (59.16 GiB)"),
+    ],
+)
+def test_meta_wrong_gib_is_reported(old: str, new: str) -> None:
+    assert gib_errors(replace_once(facts(), old, new), "FACTS.md") != []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("about $39.92 per hour", "about $40.92 per hour"),
+        ("about $59.92 per hour", "about $58.92 per hour"),
+        (
+            "| H200 | $0.001386 per GPU-second | $4.99 |",
+            "| H200 | $0.001386 per GPU-second | $5.99 |",
+        ),
+        (
+            "| B200 | $0.002081 per GPU-second | $7.49 |",
+            "| B200 | $0.002081 per GPU-second | $7.89 |",
+        ),
+        ("| 1 × H200 node rate | $4.99 per hour |", "| 1 × H200 node rate | $5.99 per hour |"),
+    ],
+)
+def test_meta_wrong_modal_rate_is_reported(old: str, new: str) -> None:
+    assert modal_rate_errors(replace_once(facts(), old, new)) != []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("$7.20 per million output tokens |", "$7.30 per million output tokens |"),
+        (
+            "| $2.40 per million TOTAL tokens (input plus output) |",
+            "| $2.50 per million TOTAL tokens (input plus output) |",
+        ),
+        (
+            "GLM-5.3 | $1.40 | $4.40 | REF | [artificialanalysis.ai/models/glm-5-3]",
+            "GLM-5.3 | $1.40 | $5.40 | REF | [artificialanalysis.ai/models/glm-5-3]",
+        ),
+    ],
+)
+def test_meta_wrong_hosted_cost_is_reported(old: str, new: str) -> None:
+    assert hosted_cost_errors(facts(), 512, 256) == []
+    assert hosted_cost_errors(replace_once(facts(), old, new), 512, 256) != []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("= 576 per layer × 78 layers", "= 576 per layer × 79 layers"),
+        ("`qk_rope_head_dim` 64) = 576", "`qk_rope_head_dim` 64) = 577"),
+        ("| Latent KV values per token | 44,928 |", "| Latent KV values per token | 44,929 |"),
+        ("`index_head_dim` 128 × 21 layers", "`index_head_dim` 128 × 22 layers"),
+        (
+            "| 89,856 B (87.75 KiB) / 44,928 B (43.9 KiB) |",
+            "| 89,856 B (87.75 KiB) / 44,928 B (44.9 KiB) |",
+        ),
+        ("| 95,232 B (93.0 KiB) /", "| 95,233 B (93.0 KiB) /"),
+        ("| 5,376 B / 2,688 B |", "| 5,376 B / 2,689 B |"),
+    ],
+)
+def test_meta_wrong_kv_value_is_reported(old: str, new: str) -> None:
+    assert kv_errors(facts()) == []
+    assert kv_errors(replace_once(facts(), old, new)) != []
+
+
+# --- ROADMAP and lab-coverage bookkeeping ------------------------------------------------------
+
+
+def session_note_exists(rel: str) -> bool:
+    return (ROOT / rel).is_file()
+
+
+def test_lab_coverage_counts_match_the_rows() -> None:
+    errors = coverage_count_errors(read("docs/lab-coverage.md"))
+    assert not errors, "recompute the Counts table from the rows: " + "; ".join(errors)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            "| 03, 23c | Done on proxy; GLM BF16 parked | in-progress |",
+            "| 03, 23c | Done on proxy; GLM BF16 parked | todo |",
+        ),
+        ("| 01 | Done | done |", "| 01 | Done | todo |"),
+        ("| L (private plan) | 112 |", "| L (private plan) | 113 |"),
+        ("| Total | 145 |", "| Total | 146 |"),
+    ],
+)
+def test_meta_stale_lab_coverage_counts_are_reported(old: str, new: str) -> None:
+    text = read("docs/lab-coverage.md")
+    assert coverage_count_errors(text) == []
+    assert coverage_count_errors(replace_once(text, old, new)) != []
+
+
+def test_meta_deleted_lab_coverage_row_is_reported() -> None:
+    text = read("docs/lab-coverage.md")
+    assert coverage_count_errors(delete_line(text, "| L-93 ")) != []
+
+
+def test_roadmap_done_rows_name_an_existing_session_note() -> None:
+    errors = roadmap_status_errors(read("docs/ROADMAP.md"), session_note_exists)
+    assert not errors, "; ".join(errors)
+
+
+def test_roadmap_has_a_done_wp_03_row_with_its_session_note() -> None:
+    text = read("docs/ROADMAP.md")
+    row = next((ln for ln in text.splitlines() if ln.startswith("| WP-03 ")), None)
+    assert row is not None, "the ROADMAP status table needs a WP-03 row"
+    if " done " in row:
+        assert list((ROOT / "docs" / "sessions").glob("*-WP-03.md")), (
+            "WP-03 is marked done but docs/sessions/*-WP-03.md does not exist"
+        )
+
+
+def test_meta_done_row_without_its_session_note_is_reported() -> None:
+    text = read("docs/ROADMAP.md")
+    assert roadmap_status_errors(text, session_note_exists) == []
+    moved = replace_once(text, "2026-12-04-WP-03.md", "2026-12-05-WP-03.md")
+    assert any("WP-03" in e for e in roadmap_status_errors(moved, session_note_exists))
+    unnamed = replace_once(
+        text, "| #10 / PR #59 | `docs/sessions/2026-12-04-WP-03.md` |", "| #10 / PR #59 | |"
+    )
+    assert any("names no" in e for e in roadmap_status_errors(unnamed, session_note_exists))
+    assert any(
+        "no WP-03 row" in e
+        for e in roadmap_status_errors(delete_line(text, "| WP-03 "), session_note_exists)
+    )
+    odd = replace_once(text, "| $0 | done | #10 /", "| $0 | finished | #10 /")
+    assert any("unknown status" in e for e in roadmap_status_errors(odd, session_note_exists))

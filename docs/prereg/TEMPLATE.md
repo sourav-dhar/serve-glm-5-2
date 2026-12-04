@@ -43,7 +43,7 @@ Name the matched control for this comparison, as listed in the research plan. Al
 
 * SLO file: `<path, for example loadtest/slo.yaml, or a long-prompt SLO file>`
 * SLO file hash (SHA-256): `<hash>`
-* TTFT variant: each SLO term binds to one named TTFT variant, `<first-token, first reasoning token or first visible answer, for each term>`. First-token TTFT is the default (FACTS §5.1).
+* TTFT variant: each SLO term binds to one named TTFT variant, `<first-token, first reasoning token or first visible answer, for each term>`. First-token TTFT is the default (FACTS §5).
 * The SLO is a target, not a measurement. The 429 rule applies: a 429 counts in the offered denominator as a failed request, and success among admitted requests is reported alongside it.
 
 ## Percentile population

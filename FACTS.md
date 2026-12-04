@@ -35,8 +35,9 @@ In words:
   quantity needs a detail we have not pinned, it becomes a MEASURE row rather than a guess.
 - **MODEL** output names the simulator version and the run IDs it was calibrated on, shows its
   validation error (or `pending`), and is never mixed with measurements in one cell.
-- **PROXY** results transfer to GLM-5.3 only at short contexts (2k tokens or fewer). Long-context
-  findings stay proxy-only. A PROXY value names the proxy model it was measured on and carries a
+- **PROXY** results may transfer to GLM-5.3 only at short contexts (2k tokens or fewer), and only
+  through the anchor session (WP-25) or a MODEL row shown with its validation error; otherwise a
+  transfer is a hypothesis. Long-context findings stay proxy-only. A PROXY value names the proxy model it was measured on and carries a
   run ID (or `pending`); without one it is not printed.
 
 A results table may mix labels, one label per row. It may never show a PROXY, MODEL or
@@ -105,7 +106,7 @@ the sums of the `.safetensors` files in each repository's file listing.
 | `zai-org/GLM-4.7-Flash` | BF16 | 62,444,175,504 B (58.16 GiB); about 31B parameters, a "30B-A3B" MoE; context window 202,752 positions (`max_position_embeddings` in config.json, `model_type` `glm4_moe_lite`); 1×H200 | MIT | Primary proxy; shares GLM-5.3's `tokenizer.json` byte for byte (SHA-256 `19e77364…`). The chat template and the reasoning-parser name differ (see note) | REF | [HF: zai-org/GLM-4.7-Flash](https://huggingface.co/zai-org/GLM-4.7-Flash) · [tokenizer.json](https://huggingface.co/zai-org/GLM-4.7-Flash/blob/main/tokenizer.json) · [GLM-5.3 tokenizer.json](https://huggingface.co/zai-org/GLM-5.3/blob/main/tokenizer.json) · [config.json](https://huggingface.co/zai-org/GLM-4.7-Flash/blob/main/config.json) |
 | `zai-org/GLM-5.3-Flash` | Native FP8 (`quantization_config` e4m3, dynamic activations); model_type `glm5_next` (`Glm5NextForConditionalGeneration`) | 328,337,455,672 B (305.79 GiB); 321,323,031,390 parameters in the Hub summary (the summary omits the F32 block scales, as for GLM-5.3) | MIT | Related model, **not the 1-GPU proxy**: its weights exceed one H200's memory (section 3 CALC). Listed because the vLLM recipe and PR #62424 cover it alongside GLM-5.3 | REF | [HF: zai-org/GLM-5.3-Flash](https://huggingface.co/zai-org/GLM-5.3-Flash) · [Hub API](https://huggingface.co/api/models/zai-org/GLM-5.3-Flash?blobs=true) |
 | `Qwen/Qwen3.6-35B-A3B-FP8` | FP8 (some BF16 tensors) | 37,463,662,160 B (34.89 GiB); 35B total, 3B active | Apache-2.0 | Secondary proxy: second capacity curve and the weight-precision study | REF | [HF: Qwen/Qwen3.6-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen3.6-35B-A3B-FP8) |
-| `nvidia/Qwen3.6-35B-A3B-NVFP4` | NVFP4 for the linear operators of the MoE blocks; other tensors BF16 or FP8 (made with NVIDIA Model Optimizer, `--quantization modelopt`) | 23,424,338,320 B (21.82 GiB) | Apache-2.0 | NVFP4 arm of the weight-precision study | REF | [HF: nvidia/Qwen3.6-35B-A3B-NVFP4](https://huggingface.co/nvidia/Qwen3.6-35B-A3B-NVFP4) |
+| `nvidia/Qwen3.6-35B-A3B-NVFP4` | Mixed precision (`quant_algo` `MIXED_PRECISION` in config.json, `--quantization modelopt`). Per its `quantized_layers`: the MoE experts and shared experts are `W4A16_NVFP4` (4-bit weights, group size 16, weight-only), the attention projections are FP8, and `lm_head` is also `W4A16_NVFP4`; `mtp*` is excluded. The card says only MoE linear operators are quantized and lists Hopper and Blackwell; the config covers more modules than the card says, and its `config_groups` list 4-bit input activations for the NVFP4 group while `quantized_layers` says `W4A16`, so the activation precision actually used is a WP-21 MEASURE item. WP-21 must record the quantized modules from the loaded model | 23,424,338,320 B (21.82 GiB) | Apache-2.0 | NVFP4 arm of the weight-precision study | REF | [HF: nvidia/Qwen3.6-35B-A3B-NVFP4](https://huggingface.co/nvidia/Qwen3.6-35B-A3B-NVFP4) · [config.json](https://huggingface.co/nvidia/Qwen3.6-35B-A3B-NVFP4/raw/main/config.json) |
 | `Inferact/GLM-5.3-NVFP4` | NVFP4 (ModelOpt); base `zai-org/GLM-5.3-BF16` | 464,822,832,448 B (432.90 GiB) | "other" on the card (text not on the page) | GLM-5.3 NVFP4 checkpoint named for vLLM; GLM-scale precision work is parked | REF | [HF: Inferact/GLM-5.3-NVFP4](https://huggingface.co/Inferact/GLM-5.3-NVFP4) |
 | `nvidia/GLM-5.3-NVFP4` | NVFP4 (ModelOpt) | 464,143,549,144 B (432.27 GiB) | NVIDIA Open Model Agreement, with the GLM-5.3 licence as additional information (card front matter `license: other`) | Alternative GLM-5.3 NVFP4 checkpoint. **SGLang-only**: its model card lists SGLang as the only supported runtime engine (and as the acceleration engine), on NVIDIA Blackwell with a B300 test machine; it is not a vLLM checkpoint | REF | [HF: nvidia/GLM-5.3-NVFP4](https://huggingface.co/nvidia/GLM-5.3-NVFP4) |
 
@@ -155,7 +156,7 @@ were run at different dates by different parties, so the two are not interchange
 
 We serve the open weights ourselves. A hosted endpoint is only the cost baseline against which
 the self-hosted cost per million SLO-compliant output tokens is compared. The analysis will read
-`data/hosted_prices.json` (the same values as this table, with `source`, `retrieved_at` and the
+`data/hosted_prices.json` (the same values as the GLM-5.3 rows of this table, with `source`, `retrieved_at` and the
 input/output mix as fields; the loader is WP-07); a test checks that each price in the file agrees
 with a row of this table. Until WP-07, `analysis/cost_per_goodput.py` still carries the older
 hosted-price constants of the previous model generation. Those are not FACTS numbers and must not be published. All prices are
@@ -182,7 +183,10 @@ this study serves.
 **Like with like.** The study's unit is cost per million **output** tokens (section 5). The $2.40
 blend is per million **total** tokens, so it must not be set against a self-hosted cost per million
 output tokens. The cost loader (WP-07) compares the self-hosted figure with the $7.20 row (or with
-a price recomputed the same way for another mix), never with $2.40.
+a price recomputed the same way for another mix), never with $2.40. The $7.20 is also like-with-like
+only against the **primary token basis** (all generated tokens, section 5): hosted providers bill
+reasoning tokens as output tokens, so a cost per million *visible* tokens only must not be set
+against it.
 
 Notes:
 - The OpenRouter page lists many providers and variants; a provider can appear more than once, and
@@ -337,7 +341,7 @@ GLM-5.3 recipe build), and never floats.
 | Component | Role in this study | Version | Label | Source |
 |---|---|---|---|---|
 | vLLM | Inference engine: PagedAttention, continuous batching, speculative decoding, OpenAI-compatible `vllm serve` | **v0.34.0 or later (first release containing PR #62424).** The recipe requires a build containing native GLM5Next support, vllm-project/vllm#62424 (native GLM-5.3 chat rendering for the Rust frontend), and says its minimum version alone does not include it. The PR merged 2026-10-30 (merge commit d14f72c); v0.34.0 (PyPI upload 2026-11-16, the latest) contains it, v0.33.0 (2026-11-02) and earlier do not (`gh api repos/vllm-project/vllm/compare/<merge-sha>...<tag>`: for v0.34.0 the tag is ahead by 745 commits and behind by 0, so it contains the merge commit; for v0.33.0 the merge commit has 326 commits the tag lacks, so v0.33.0 does not contain it). Image digest pinned later (below) | REF | [github.com/vllm-project/vllm/pull/62424](https://github.com/vllm-project/vllm/pull/62424) · [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) · [pypi.org/project/vllm](https://pypi.org/project/vllm/) |
-| vLLM, earlier version history | The recipe's stated minimum is "vLLM >= 0.29.0" (PyPI upload 2026-09-09). That is the recipe's generic floor, not enough for `glm5_next`; kept here as history only | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) · [pypi.org/project/vllm](https://pypi.org/project/vllm/) |
+| vLLM, earlier version history | The recipe's stated minimum is "vLLM >= 0.29.0" (PyPI upload 2026-09-09). That is the recipe's generic floor, not enough for `glm5_next`; kept here as history only | 0.29.0 (history only) | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) · [pypi.org/project/vllm](https://pypi.org/project/vllm/) |
 | vLLM image digest | One `vllm/vllm-openai@sha256:…` digest across L4, H200 and B200 | pending (pinned in WP-08 and WP-24) | MEASURE | Recorded in each run manifest next to the Modal image id |
 | Tokenizer mode | `--tokenizer-mode glm5_next` (older builds that do not know it fall back to `auto`) | as recipe | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) |
 | Rust frontend | `VLLM_USE_RUST_FRONTEND=1` selects native GLM5Next chat rendering; `0` uses the Hugging Face renderer | as recipe | REF | [recipes.vllm.ai/zai-org/GLM-5.3](https://recipes.vllm.ai/zai-org/GLM-5.3) |
@@ -379,7 +383,7 @@ them, and the harness must agree with it.
 - **Which TTFT the SLO binds to.** The SLO term `ttft_p95_ms` (section 5.1, `loadtest/slo.yaml`)
   binds to **TTFT (first-token)**. TTFT-reasoning and TTFT-visible are reported separately beside
   it and are never silently substituted for it. A preregistration may bind a term to another
-  variant only by declaring it. A 2 s target bound to TTFT-visible would fail at every level, because
+  variant only by declaring it. A 2 s target bound to TTFT-visible could fail even at low load, because
   the reasoning phase alone can exceed it.
 - **Inter-chunk latency versus inter-token latency (ITL).** Inter-chunk latency is the gap between
   successive streamed chunks as the client receives them. Inter-token latency is the gap between
@@ -402,14 +406,21 @@ them, and the harness must agree with it.
   outcomes are counted separately so none hides in another.
 - **Percentile population (default).** Latency percentiles are computed over requests *sent inside
   the measurement window* (warm-up and drain excluded; a request belongs to the window by its send
-  time, and one that finishes during the drain still counts) and *admitted*. Shed and rate-limited
-  (429) requests are excluded from the latency percentiles but counted in the outcome table and in
-  the offered denominator. Timeouts are **censored at the timeout value**: the timeout value is
-  imputed as their latency, so a percentile that falls in the censored tail is reported as a lower
-  bound, not as a measured latency. The client timeout must exceed every latency bound it
-  censors against; the starter client's 120 s default is above the 20 s bound, so the default is
-  usable, but a preregistration records the timeout it runs with. A preregistration may override
-  the population only by declaring the override in its "Percentile population" section.
+  time, and one that finishes during the drain still counts) that were *admitted*, and within those
+  over **completed (`ok`) requests plus timeouts censored at the timeout value**. Errored (5xx),
+  upstream-truncated and empty-visible-answer requests are **excluded from the latency
+  percentiles**, because their fast failure times would pull the p99 down. They are still counted
+  as failures in the success rate and in goodput, and each is reported separately with its count.
+  Shed and rate-limited (429) requests are likewise excluded from the latency percentiles but
+  counted in the outcome table and in the offered denominator. Timeouts are **censored at the
+  timeout value**: the timeout value is imputed as their latency, so a percentile that falls in the
+  censored tail is reported as a lower bound, not as a measured latency. The timeout used for
+  censoring is a **whole-request deadline** that WP-04 enforces (send to last byte, however many
+  chunks arrive in between), and it must exceed every latency bound it censors against (20 s here).
+  The starter client's 120 s value is passed to `httpx` as a per-operation timeout (connect, read,
+  write and pool), so a stream that keeps trickling tokens never times out under it: it is not a
+  whole-request deadline. A preregistration records the whole-request timeout it runs with, and may
+  override the population only by declaring the override in its "Percentile population" section.
 - **Full-SLO ceiling (contiguous).** The highest offered level at which every SLO term passes, where
   every lower level in the sweep also passes. A pass above a failing level does not count. Pass or
   fail is decided on unrounded values.
@@ -465,14 +476,16 @@ They are not claims about achieved performance.
 | MEASURE | Only with a run ID | Print `run-<id>` and render the value from the run manifest. With no run yet, print `pending` and the reproduce command. A MEASURE quantity is never shown as if it had a known value. |
 | CALC | Yes | Shown as arithmetic and labelled; weight sizing, KV bytes per token and rate-times-hours cost. |
 | MODEL | Yes, with its error | Simulator output is printed with the simulator version, the run IDs it was calibrated on and its validation error, or marked `pending` until validation exists. It is never put in the same cell as a measurement. |
-| PROXY | Only with a run ID, as a proxy | Print `run-<id>` (or `pending` and the reproduce command) and name the proxy model (GLM-4.7-Flash or Qwen3.6). A PROXY number is never printed without a run ID. Never presented as GLM-5.3; transfers to GLM-5.3 only at short contexts (2k tokens or fewer). |
+| PROXY | Only with a run ID, as a proxy | Print `run-<id>` (or `pending` and the reproduce command) and name the proxy model (GLM-4.7-Flash or Qwen3.6). A PROXY number is never printed without a run ID. Never presented as GLM-5.3; may transfer to GLM-5.3 only at short contexts (2k tokens or fewer), and only through the anchor session (WP-25) or a MODEL row with its validation error. |
 
 Further rules:
 - SLO targets (section 5.1) may be printed as targets, never phrased as an achieved result.
 - A cost comparison against a hosted API may combine the hosted price (REF) with the self-hosted
   cost per million SLO-compliant output tokens only when the latter has a run ID, and only like
   with like: the hosted price per million output tokens at the stated mix (section 1.2, $7.20 at
-  the reference mix), never the blended price per million total tokens.
+  the reference mix), never the blended price per million total tokens. Because hosted providers
+  bill reasoning tokens as output tokens, the hosted price is compared only with a self-hosted cost
+  on the all-generated-tokens basis, never with a visible-tokens-only cost.
 - A cost per million SLO-compliant output tokens names its token basis (all generated tokens, or
   visible tokens only; section 5).
 - The licence line printed on any surface is the one in section 1: an MIT-like licence with a

@@ -10,7 +10,7 @@ Each entry gives what it is, why it matters, the owning work package, its status
 * **Why it matters.** A fixed limit either wastes capacity or lets the tail miss its target during a burst. Admission that protects the SLO is the serving-side lever for goodput over all offered requests, admitted p99, 429 fraction and time to recover.
 * **Owning WP.** WP-13 (implementation); WP-16 (the comparison against the fixed limit and the direct engine).
 * **Status.** planned
-* **Evidence.** MEASURE for the burst study on the proxy (PROXY label, run IDs in the manifests); MODEL for any GLM-scale extrapolation, with its validation error.
+* **Evidence.** PROXY for the burst study on the proxy (run IDs in the manifests); MODEL for any GLM-scale extrapolation, with its validation error.
 
 ## Contiguous full-SLO ceiling with a separate best-cost point
 
@@ -19,7 +19,7 @@ Each entry gives what it is, why it matters, the owning work package, its status
 * **Starter defect.** This entry fixes starter defect D-12 in [the coverage matrix](lab-coverage.md) (the ceiling ignores the p99). It is listed because the PR review may challenge whether fixing a defect is an innovation.
 * **Owning WP.** WP-04
 * **Status.** planned
-* **Evidence.** Unit and regression tests, including the case where a level with high goodput and a failed p99 must fail; MEASURE on the published capacity curve (run IDs).
+* **Evidence.** Unit and regression tests, including the case where a level with high goodput and a failed p99 must fail; PROXY on the published capacity curve (run IDs).
 
 ## Censored-percentile accounting
 
@@ -28,13 +28,13 @@ Each entry gives what it is, why it matters, the owning work package, its status
 * **Starter defect.** This entry fixes starter defect D-13 in [the coverage matrix](lab-coverage.md) (timeouts are dropped from the percentile population). It is listed because the PR review may challenge it.
 * **Owning WP.** WP-04 (accounting); WP-11 (uncertainty for tails that contain timeouts).
 * **Status.** planned
-* **Evidence.** Unit and property tests; MEASURE where a run contains timeouts (run IDs).
+* **Evidence.** Unit and property tests; PROXY (or MEASURE for an anchor run) where a run contains timeouts (run IDs).
 
 ## Preregistration hash in every manifest
 
 * **What it is.** Each study freezes a preregistration before its paid run, and the SHA-256 of the committed file at the freeze commit (or, for a paid run that is not a study, of its frozen run plan at `docs/prereg/run-plans/<wp>.md`) is written into the run manifest in one field, never into the file itself. Preflight recomputes the hash of the file at the frozen commit and refuses a paid run whose manifest has no matching hash.
 * **Why it matters.** It makes the stopping rule, the control, the decision rule and the quality threshold checkable after the fact, and it makes post-hoc changes visible as dated amendments rather than silent edits.
-* **Owning WP.** WP-06 (manifest field and the check); WP-03 (the template and the freeze rule).
+* **Owning WP.** WP-06 (the manifest field); WP-07 (the preflight check); WP-03 (the template and the freeze rule).
 * **Status.** planned
 * **Evidence.** Tests of the preflight check, and the manifests of every paid run (MEASURE, run IDs).
 
@@ -44,7 +44,7 @@ Each entry gives what it is, why it matters, the owning work package, its status
 * **Why it matters.** A p99 from a few hundred requests is mostly noise. The floor keeps a confirmed cell from stopping early on a lucky interval, and stopping above it when the interval is decisive spends the budget where the answer is close to the bound. The cap rule keeps the stopping rule honest instead of hopeful.
 * **Owning WP.** WP-11
 * **Status.** planned
-* **Evidence.** Property tests and a nightly check that the intervals reach their stated coverage (a test, not a label); MEASURE on the confirmation runs of WP-15 (run IDs).
+* **Evidence.** Property tests and a nightly check that the intervals reach their stated coverage (a test, not a label); PROXY on the confirmation runs of WP-15 (run IDs).
 
 ## Proxy-calibrated simulator checked against the anchor
 
@@ -60,4 +60,4 @@ Each entry gives what it is, why it matters, the owning work package, its status
 * **Why it matters.** The streaming parser is where false wins come from: role-only frames, reasoning deltas, grouped deltas under MTP and a missing terminal event. A parser tested only against a hand-written mock can pass while the real engine disagrees.
 * **Owning WP.** WP-09 (capture); WP-04 (the parser the fixtures protect).
 * **Status.** planned
-* **Evidence.** Parser tests against each transcript, each transcript stamped with the image digest; MEASURE for the capture run (run ID).
+* **Evidence.** Parser tests against each transcript, each transcript stamped with the image digest; PROXY for the capture run (run ID; the capture uses a stand-in model, not GLM-5.3).

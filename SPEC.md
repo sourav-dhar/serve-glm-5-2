@@ -135,7 +135,7 @@ serve-glm-5-2/
 │       └── generated/                Charts rendered from run manifests; PNGs are git-ignored and rebuilt by command
 │
 └── tests/
-    ├── fixtures/                     Test data: SSE transcripts, real-engine ones in sse/real/ stamped with the image digest (new, WP-04 synthetic, WP-09 real)
+    ├── fixtures/                     Test data: SSE transcripts, real-engine ones in sse/real/ stamped with the image digest (created in WP-03 with the AST hashes; SSE transcripts: WP-04 synthetic, WP-09 real)
     ├── test_gateway.py               Auth rejects bad keys; 429 shape; SSE frames well-formed; fallback path taken
     ├── test_shed.py                  Over threshold, admission control sheds with 429 rather than queueing forever
     ├── test_slo_parser.py            slo.yaml parses; goodput/ceiling math matches a fixed fixture
@@ -182,9 +182,10 @@ number carries its label, and every MEASURE carries a run ID.
    not a measured GLM-5.3 deployment.
 6. **Results, with honest caveats.** Results come from run manifests: the page renders them,
    no result number is typed by hand, and a test checks that the page matches the manifests. A
-   table split by label. REF: model and hardware facts. MEASURE: capacity curve, MTP crossover
-   and ablation outcomes, each with its run ID and regeneration command. PROXY: anything measured
-   on GLM-4.7-Flash or Qwen3.6, never presented as GLM-5.3. MODEL: simulator output with its
+   table split by label. REF: model and hardware facts. PROXY: capacity curve, MTP crossover
+   and ablation outcomes measured on GLM-4.7-Flash or Qwen3.6, each with its run ID and
+   regeneration command, never presented as GLM-5.3. MEASURE: GLM-5.3 anchor runs, and runs on a
+   model studied in its own right (for example WP-23e), each with its run ID. MODEL: simulator output with its
    validation error. Failed or inconclusive runs are listed too. The goodput-vs-throughput
    figures are rendered from manifests, never drawn by hand.
 7. **The 3× spike.** Plainly stated required behaviour, with the criteria predeclared as in
@@ -270,7 +271,7 @@ in `FACTS.md` or a run manifest.
 | 12 | KEDA, the HPA, and the 0→1 problem | 27 | fixture: kind scale-up trace; manifests validated by kubeconform |
 | 13 | Serving on Kubernetes with KServe and vLLM | 27, 28 | REF: KServe and KEDA documentation; schema-validated reference design |
 | 14 | Ray Serve and llm-d: the other shape of the same idea | 13, 27 | REF: Ray Serve and llm-d documentation; schema-validated reference design |
-| 15 | TTFT, ITL, and the latencies a user actually feels | 04, 09, 17 | fixture: real SSE transcripts from the Python and Rust frontends; manifest for the reasoning-effort token accounting |
+| 15 | TTFT, ITL, and the latencies a user actually feels | 04, 09, 17, 24, 25 | fixture: real SSE transcripts from the Python and Rust frontends; manifest for the reasoning-effort token accounting |
 | 16 | Goodput: counting only the requests that met the deadline | 04, 11 | fixture: full-SLO accounting cases, including the failed-p99 regression |
 | 17 | Writing an SLO you can be held to | 03, 04, 05 | CALC: the SLO file and its predeclared percentile population |
 | 18 | Load testing with GuideLLM: sweep and spike | 05, 06, 14 | manifest: capacity curve and the independent GuideLLM reproduction |
@@ -293,8 +294,9 @@ Rationale for the non-obvious rows:
   blocks) are produced by the anchor session; WP-24 stages and verifies the checkpoint beforehand.
 - Chapter 11 lists WP-12 and WP-27: the scale-up trace is run on kind (WP-27) against mock engine
   v2 (WP-12), and WP-13 supplies the metrics the scaler reads.
-- Chapter 15 lists WP-17 for the reasoning-effort token accounting (reasoning against visible
-  tokens), which is a manifest from the GLM-specific study, not a fixture.
+- Chapter 15 lists WP-24 and WP-25 for the `reasoning_effort` token accounting (reasoning against
+  visible tokens), measured on GLM-5.3 in the hosted calls and the anchor probes, and WP-17 for the
+  proxy's `enable_thinking` arm. Both are manifests, not fixtures.
 - Chapter 22 is a manifest chapter, not CALC: FACTS §6 allows the hosted-price comparison only
   against a self-hosted cost that has a run ID.
 - Chapter 24 lists WP-10 because the quality suite supplies the check each MTP run reports.

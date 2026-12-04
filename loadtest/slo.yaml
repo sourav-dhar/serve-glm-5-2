@@ -15,7 +15,7 @@ targets:
   # first generated token of any kind, reasoning or visible (FACTS section 5). The
   # reasoning and visible variants are reported separately and never silently
   # substituted for it. GLM-5.3 always thinks, so the visible variant includes the
-  # whole reasoning phase and a 2 s target bound to it would fail at every level.
+  # whole reasoning phase and a 2 s target bound to it could fail even at low load.
   ttft_p95_ms: 2000
   # p99 end-to-end latency, send to last token.
   e2e_p99_s: 20
