@@ -14,11 +14,14 @@ tests run against the mutants are `tests/test_protocol.py` and `tests/test_proto
 | First, with the tests as they stood | 890 | 760 | 129 | 1 |
 | Final (initial WP-04 work) | 874 | 844 | 29 | 1 |
 | After the review fixes (below) | 926 | 896 | 29 | 1 |
+| After the second review (below) | 929 | 899 | 29 | 1 |
 
-Score: 896 of 926 killed (96.8%). The 1 timeout is an infinite loop (see below), which the run
-detects, so 897 of 926 are detected (96.9%). All 29 survivors are equivalent mutants, justified
+Score: 899 of 929 killed (96.8%). The 1 timeout is an infinite loop (see below), which the run
+detects, so 900 of 929 are detected (96.9%). All 29 survivors are equivalent mutants, justified
 below, so no survivor stands for a behaviour that is untested. The metrics half of the same run
-is 933 of 933 killed (`docs/mutation/metrics.md`).
+is 944 of 944 killed (`docs/mutation/metrics.md`); the run as a whole is 1873 mutants, 1843
+killed, 1 timeout, 29 survived. Reproduce with `uv run mutmut run`, then
+`uv run mutmut results` (about 50 seconds).
 
 ## What changed between the runs
 
@@ -92,6 +95,24 @@ survive after the fixes, the same 29 equivalent mutants as above (renumbered).
   and the two boundary mutants on it are gone. A dead branch (a final unterminated line over the
   cap) was deleted: the cap is enforced in `feed`, so what remains at `finish` is never over it.
   A test for a one-byte unterminated last line (counted as malformed) pins the behaviour anyway.
+
+## After the second review (the fixed-length table, `error: true`, a deterministic cap test)
+
+The second review changed `protocol.py` in two places: a normal finish at or above the requested
+count now needs a visible answer under `expect_length_stop` (FACTS section 5), and a frame with
+`"error": true` is an error, as in the gateway. The classification is now pinned by a parametrised
+test of the whole table (4 finish reasons x 7 token shapes x usage present or absent x requested
+count known or unknown, 112 cells), whose expected values come from the FACTS wording.
+
+- **`_drain` mutant 17 is not equivalent, and is now killed by a deterministic test.** It turns
+  `self._malformed += 1` into `= 1` in the branch where an over-long line ends inside one `feed`.
+  It differs from the original whenever a malformed frame was already counted, so it is a real
+  behaviour (the count must accumulate). Before this review only a hypothesis test killed it, by
+  luck of the generated input. `test_an_over_long_line_completed_within_one_feed_adds_to_the_malformed_count`
+  feeds two malformed lines and then an over-cap line in one chunk and expects 3 (and the same for
+  5-byte chunks). Checked by hand: applying the mutation makes that test fail.
+- **The 29 survivors are unchanged** (same list, same justifications as in the table above). No
+  new survivor appeared in this file.
 
 ## What this score does and does not say
 

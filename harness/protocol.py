@@ -55,10 +55,13 @@ Design decisions a reviewer should know:
   that is unknown), else ``length_truncated``. A normal finish (``stop``, ``tool_calls``,
   ``function_call``) with zero tokens is ``empty_visible_answer``; one that stops short of a known
   requested count is ``length_truncated`` (the label is reused: "stopped short of the fixed
-  length"); one at or above it is ``ok``. If the requested count is unknown, visible tokens are
-  required, as without the flag.
-- **Error frames.** A frame's ``error`` is an error when it is a non-empty string or object;
-  ``false``, ``""``, ``null``, ``{}`` and ``0`` are not. vLLM's unwrapped error object
+  length"); one at or above it is ``ok`` only with a visible answer (a tool call counts as one),
+  else ``empty_visible_answer``, so the exception never extends to a non-``length`` finish. If the
+  requested count is unknown, visible tokens are required, as without the flag. A ``length`` finish
+  with zero tokens and an unknown requested count is ``ok`` (FACTS allows a length finish without
+  visible content) but such a record has no first token and so no TTFT: it can never be good.
+- **Error frames.** A frame's ``error`` is an error when it is ``true`` or a non-empty string or
+  object (the gateway's rule); ``false``, ``""``, ``null``, ``{}``, ``0`` and ``[]`` are not. vLLM's unwrapped error object
   (``{"object": "error", "message": ..., "type": ...}``, no ``error`` key) is an error too, typed
   by its ``type``.
 - **Never raises, stays cheap.** The line scan resumes where the previous feed stopped, so work is
@@ -191,7 +194,13 @@ def _error_type_of(err: Any) -> str | None:
 
 
 def _is_error_value(err: Any) -> bool:
-    """A frame's ``error`` member counts only when it is a non-empty string or object."""
+    """A frame's ``error`` member counts when it is ``true`` or a non-empty string or object.
+
+    The gateway applies the same rule, so the harness and the gateway agree on what an error
+    frame is.
+    """
+    if err is True:
+        return True
     return isinstance(err, (str, dict)) and len(err) > 0
 
 
@@ -419,7 +428,8 @@ class StreamParser:
                 return Outcome.EMPTY_VISIBLE_ANSWER, None
             if tokens < requested:
                 return Outcome.LENGTH_TRUNCATED, None  # stopped short of the fixed length
-            return Outcome.OK, None
+            # At or above the count: the no-visible-answer exception is for finish ``length``
+            # only, so a normal finish still needs a visible answer (a tool call is visible).
         if visible_tokens == 0:
             return Outcome.EMPTY_VISIBLE_ANSWER, None
         return Outcome.OK, None

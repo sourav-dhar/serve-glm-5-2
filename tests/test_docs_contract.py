@@ -767,12 +767,13 @@ def test_new_slo_target_without_a_formatter_is_reported() -> None:
 
 
 # ---------------------------------------------------------------------------------------------
-# 5c. docstring-only edits: WP-03 changed the wording of five Python files and nothing else
-#     The fixture holds the SHA-256 of each file's AST with docstrings removed, generated from the
-#     files as of WP-03 (verified AST-identical to main apart from docstrings). Formatting changes
-#     do not move it. WP-04 rewrote harness/metrics.py on purpose and removed it from this check
-#     (its tests are in tests/test_metrics_full_slo.py); to change another file's code
-#     intentionally, regenerate the fixture in the same PR (python tests/docs_contract_helpers.py
+# 5c. AST fingerprints: the pinned Python files change in docstrings and formatting only
+#     The fixture holds the SHA-256 of each file's AST with docstrings removed. Most entries were
+#     generated in WP-03 (verified AST-identical to main apart from docstrings); the entry for
+#     analysis/goodput_curve.py pins the code as WP-04 left it. Formatting changes do not move a
+#     hash. WP-04 rewrote harness/metrics.py on purpose and removed it from this check (its tests
+#     are in tests/test_metrics_full_slo.py). To change a pinned file's code intentionally,
+#     regenerate the fixture in the same PR (python tests/docs_contract_helpers.py
 #     write-ast-fixture).
 # ---------------------------------------------------------------------------------------------
 
@@ -789,14 +790,17 @@ def test_ast_fixture_covers_the_agreed_files() -> None:
 
 
 @pytest.mark.parametrize("rel", AST_FILES)
-def test_wp03_changed_only_docstrings_in(rel: str) -> None:
-    """WP-03 changed wording only in these files; harness/metrics.py was removed from the list
-    when WP-04 rewrote it on purpose."""
+def test_pinned_files_changed_only_in_docstrings_since_the_fixture(rel: str) -> None:
+    """The code of these files matches the fixture; only docstrings and formatting may differ.
+
+    The entries date from WP-03 (docstring-only), except analysis/goodput_curve.py, whose entry
+    pins WP-04 code. harness/metrics.py was removed from the list when WP-04 rewrote it."""
     got = docstring_stripped_hash(read(rel))
     assert got == ast_fixture()[rel], (
-        f"{rel}: code changed (the AST without docstrings differs from {AST_FIXTURE}). WP-03 is "
-        "wording only. If the change is intended and belongs to a later WP, regenerate the "
-        "fixture in the same PR: python tests/docs_contract_helpers.py write-ast-fixture"
+        f"{rel}: code changed (the AST without docstrings differs from {AST_FIXTURE}). Only "
+        "docstrings and formatting may change under this check. If the code change is intended, "
+        "regenerate the fixture in the same PR: python tests/docs_contract_helpers.py "
+        "write-ast-fixture"
     )
 
 

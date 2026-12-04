@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -566,12 +567,14 @@ def test_error_frame_then_done_is_truncated_without_a_second_error_frame(
 
 
 @pytest.mark.parametrize("reason", ["abort", "content_filter", "error"])
-def test_non_clean_finish_reason_then_done_is_truncated_and_gets_the_gateway_frame(
+def test_non_clean_finish_reason_then_done_is_truncated_with_no_frame_after_done(
     monkeypatch: pytest.MonkeyPatch, reason: str
 ) -> None:
+    """Clients stop reading at [DONE], so a frame after it would never be seen: skip it."""
     resp, d = _post_stream(monkeypatch, [ROLE, HELLO, _finish(reason), DONE])
     assert d == {"ok": 0, "truncated": 1, "error": 0}
-    assert resp.content.endswith(DONE + TRUNC_FRAME)
+    assert resp.content == ROLE + HELLO + _finish(reason) + DONE
+    assert b"upstream_truncated" not in resp.content
 
 
 @pytest.mark.parametrize("reason", ["stop", "tool_calls", "function_call", "length"])
@@ -940,3 +943,134 @@ def test_tracker_tolerates_garbage_and_odd_shapes_and_crlf_split_across_chunks()
     tracker.feed(b"data: [DONE]\r\n\r\n")
     assert tracker.seen and tracker.error_frame is False
     assert tracker.bad_finish == "abort" and not tracker.clean
+
+
+# --- second review: unwrapped vLLM error object, [DONE] ordering, CR terminators, 500 --------
+
+_UNWRAPPED_FIXTURE = (
+    Path(__file__).parent
+    / "fixtures"
+    / "sse"
+    / "synthetic"
+    / "error_frame_unwrapped_vllm_object.sse"
+)
+
+
+def test_unwrapped_vllm_error_object_then_done_is_truncated_with_no_extra_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """vLLM's own error object has no `error` member: {"object": "error", "message": ...}."""
+    fixture = _UNWRAPPED_FIXTURE.read_bytes()
+    assert b'"object":"error"' in fixture
+    resp, d = _post_stream(monkeypatch, [fixture, DONE])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    assert resp.content == fixture + DONE
+
+
+def test_unwrapped_vllm_error_object_split_across_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    fixture = _UNWRAPPED_FIXTURE.read_bytes() + DONE
+    start = fixture.rindex(b'data: {"object":"error"')
+    for split in (start + 3, start + 20, start + 30, len(fixture) - 20, len(fixture) - 3):
+        resp, d = _post_stream(monkeypatch, [fixture[:split], fixture[split:]])
+        assert d == {"ok": 0, "truncated": 1, "error": 0}, split
+        assert resp.content == fixture
+    # one byte at a time
+    resp, d = _post_stream(monkeypatch, [fixture[i : i + 1] for i in range(len(fixture))])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+
+
+def test_unwrapped_vllm_error_object_without_done_gets_no_extra_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _UNWRAPPED_FIXTURE.read_bytes()
+    resp, d = _post_stream(monkeypatch, [fixture])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    assert resp.content == fixture
+
+
+@pytest.mark.parametrize("obj", ["chat.completion.chunk", "error_budget", "list"])
+def test_other_object_values_are_not_errors(monkeypatch: pytest.MonkeyPatch, obj: str) -> None:
+    frame = b'data: {"object": "' + obj.encode() + b'", "choices":[{"delta":{"content":"x"}}]}\n\n'
+    resp, d = _post_stream(monkeypatch, [ROLE, frame, DONE])
+    assert d == {"ok": 1, "truncated": 0, "error": 0}
+
+
+def test_top_level_error_true_is_an_error_even_with_object_chunk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frame = b'data: {"object": "chat.completion.chunk", "error": true}\n\n'
+    resp, d = _post_stream(monkeypatch, [ROLE, frame, DONE])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    assert resp.content == ROLE + frame + DONE
+
+
+def test_abort_then_done_records_truncated_and_adds_no_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resp, d = _post_stream(monkeypatch, [ROLE, HELLO, _finish("abort"), DONE])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    assert not resp.content.endswith(TRUNC_FRAME)
+
+
+def test_done_without_any_finish_reason_is_ok_at_the_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Documented decision: the gateway cannot know a finish reason was expected."""
+    resp, d = _post_stream(monkeypatch, [ROLE, HELLO, DONE])
+    assert d == {"ok": 1, "truncated": 0, "error": 0}
+
+
+def test_cr_cut_event_gets_a_full_blank_line_before_the_gateway_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stream cut right after the CR of a CRLF pair: `\\r` + `\\n` is ONE line end, so the
+    gateway frame would merge into the cut event. It needs `\\n\\n`."""
+    from harness.protocol import StreamParser
+
+    cut = b'data: {"choices":[{"index":0,"delta":{"content":"x"}}]}\r'
+    resp, d = _post_stream(monkeypatch, [ROLE, cut])
+    assert d == {"ok": 0, "truncated": 1, "error": 0}
+    assert resp.content == ROLE + cut + b"\n\n" + TRUNC_FRAME
+    parser = StreamParser(started_at=0.0)
+    parser.feed(resp.content, 1.0)
+    result = parser.finish(1.0, eof=True)
+    assert result.error_type == "upstream_truncated"
+    assert result.n_malformed_frames == 0
+    assert resp.content.count(b"upstream_truncated") == 1
+
+
+def test_terminator_unit_cases() -> None:
+    cases = {
+        b"": b"",
+        b"x\n\n": b"",
+        b"x\r\n\r\n": b"",
+        b"x\r\r": b"",
+        b"x\n": b"\n",
+        b"x\r\n": b"\n",
+        b"x\r": b"\n\n",
+        b"\r": b"\n\n",
+        b"x": b"\n\n",
+    }
+    for tail, want in cases.items():
+        tracker = gateway_app.DoneTracker()
+        tracker.feed(tail)
+        assert tracker.terminator() == want, tail
+
+
+def test_non_stream_unrenderable_result_is_one_error_and_no_ok(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An upstream completion with -inf/NaN cannot be rendered as JSON: 500, counted once."""
+
+    async def fake_complete(body: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"choices": [{"logprob": float("-inf")}]}
+
+    monkeypatch.setattr(fallback, "complete_chat", fake_complete)
+    before = {o: _count(o) for o in ("ok", "error")}
+    app = create_app(_config(max_inflight=1, max_queue=0))
+    with TestClient(app) as client:
+        resp = client.post("/v1/chat/completions", json={**BODY, "stream": False}, headers=HEADERS)
+        assert app.state.controller.stats.inflight == 0
+    assert resp.status_code == 500 and resp.json()["error"]["type"] == "internal_error"
+    assert _count("ok") - before["ok"] == 0
+    assert _count("error") - before["error"] == 1

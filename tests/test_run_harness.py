@@ -185,9 +185,11 @@ def test_the_summary_records_the_slo_it_was_scored_under_and_the_analysis_reads_
 
     assert run_harness.main(argv(tmp_path, *FIXED)) == 0
     slo = json.loads((tmp_path / "summary.json").read_text())["meta"]["slo"]
+    # The run used the --prompt-tokens/--output-tokens overrides (16 and 4), not the SLO file's
+    # 512 and 256, so the recorded values are the ones the requests were built from.
     assert slo == {
-        "prompt_tokens": 512,
-        "output_tokens": 256,
+        "prompt_tokens": 16,
+        "output_tokens": 4,
         "ttft_p95_ms": 2000.0,
         "e2e_p99_s": 20.0,
         "success_rate": 0.99,
@@ -202,3 +204,101 @@ def test_every_record_line_keeps_what_explains_its_outcome(tmp_path: Path) -> No
     assert run_harness.main(argv(tmp_path, *FIXED)) == 0
     rows = read_jsonl(tmp_path / "records-c1.jsonl")
     assert rows and all(r["finish_reason"] == "length" and r["saw_done"] is True for r in rows)
+
+
+def test_the_recorded_request_shape_is_the_slo_file_when_no_override_is_given(
+    tmp_path: Path,
+) -> None:
+    args = [a for a in argv(tmp_path, *FIXED) if a not in ("--prompt-tokens", "--output-tokens")]
+    args = [a for a in args if a not in ("16", "4")]
+    assert run_harness.main(args) == 0
+    slo = json.loads((tmp_path / "summary.json").read_text())["meta"]["slo"]
+    assert (slo["prompt_tokens"], slo["output_tokens"]) == (512, 256)
+
+
+# --- second review: --levels is checked before any request is sent -----------------------------
+
+
+@pytest.fixture
+def no_request_sent(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Fail loudly if the run reaches the load client: validation must come first."""
+    calls: list[int] = []
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        raise AssertionError("a request was sent before --levels was validated")
+
+    monkeypatch.setattr("harness.run_harness.run_level", boom)
+    return calls
+
+
+def with_levels(out: Path, levels: str) -> list[str]:
+    args = argv(out, *FIXED)
+    args[args.index("--levels") + 1] = levels
+    return args
+
+
+@pytest.mark.parametrize(
+    ("levels", "word"),
+    [
+        ("1,4,4", "duplicate"),
+        ("2,2", "duplicate"),
+        ("0", "positive"),
+        ("1,0,2", "positive"),
+        ("1,-3", "positive"),
+        ("1,x", "integer"),
+        ("", "at least one"),
+        (" , ", "at least one"),
+    ],
+)
+def test_bad_levels_are_refused_before_any_request(
+    tmp_path: Path,
+    levels: str,
+    word: str,
+    capsys: pytest.CaptureFixture[str],
+    no_request_sent: list[int],
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        run_harness.main(with_levels(tmp_path, levels))
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "--levels" in err and word in err
+    assert no_request_sent == []
+    assert not list(tmp_path.glob("records-c*.jsonl"))  # nothing was opened for writing
+
+
+def test_a_duplicate_level_error_names_the_repeated_value(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], no_request_sent: list[int]
+) -> None:
+    with pytest.raises(SystemExit):
+        run_harness.main(with_levels(tmp_path, "1,4,4,8"))
+    assert "4" in capsys.readouterr().err.split("duplicate")[1]
+
+
+def test_levels_with_spaces_and_a_trailing_comma_still_run(tmp_path: Path) -> None:
+    assert run_harness.main(with_levels(tmp_path, "1, 2,")) == 0
+    levels = json.loads((tmp_path / "summary.json").read_text())["levels"]
+    assert [lv["offered_concurrency"] for lv in levels] == [1, 2]
+
+
+@pytest.mark.parametrize("base", ["0", "-1"])
+def test_the_spike_profile_needs_a_positive_base_concurrency(
+    tmp_path: Path, base: str, capsys: pytest.CaptureFixture[str], no_request_sent: list[int]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        run_harness.main(argv(tmp_path, *FIXED, "--profile", "spike", "--base-concurrency", base))
+    assert exc.value.code == 2
+    assert "--base-concurrency" in capsys.readouterr().err
+    assert no_request_sent == []
+
+
+def test_levels_are_not_checked_for_the_spike_profile(tmp_path: Path) -> None:
+    args = argv(tmp_path, *FIXED, "--profile", "spike", "--base-concurrency", "1")
+    args[args.index("--levels") + 1] = "4,4"  # ignored by the spike profile
+    assert run_harness.main(args) == 0
+
+
+def test_every_level_gets_its_own_records_file(tmp_path: Path) -> None:
+    assert run_harness.main(with_levels(tmp_path, "1,2,4")) == 0
+    for c in (1, 2, 4):
+        assert len(read_jsonl(tmp_path / f"records-c{c}.jsonl")) == 6

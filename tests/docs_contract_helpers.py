@@ -991,8 +991,9 @@ def roadmap_status_errors(text: str, session_note_exists: Callable[[str], bool])
 
 
 # ---------------------------------------------------------------------------------------------
-# AST fingerprints: WP-03 may change docstrings only (harness/metrics.py left the list in WP-04,
-# which rewrites it on purpose)
+# AST fingerprints: the pinned files change in docstrings only (most entries date from WP-03;
+# analysis/goodput_curve.py pins WP-04 code; harness/metrics.py left the list in WP-04, which
+# rewrote it on purpose)
 # ---------------------------------------------------------------------------------------------
 
 AST_FIXTURE = "tests/fixtures/docstring_stripped_ast.json"

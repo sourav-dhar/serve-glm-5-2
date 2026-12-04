@@ -444,11 +444,13 @@ them, and the harness must agree with it.
     alert, which excludes only per-tenant `rate_limited` responses.
   - *Admitted.* Admitted requests are the offered requests minus those shed or rate-limited;
     success among admitted is undefined (no value) when none was admitted.
-  - *Censoring.* Timeouts are censored at the whole-request deadline for end-to-end latency and for
-    end-to-end latency, and for TTFT only when the timed-out request had not yet produced a first
-    token (one that had keeps its measured TTFT). A timeout record with no deadline value is an
-    error, never a silent drop. The summary flags every reported percentile that falls in the
-    censored tail as a lower bound (`p99_is_censored_lower_bound`, `ttft_is_censored_lower_bound`).
+  - *Censoring.* Timeouts are censored at the whole-request deadline for end-to-end latency, and
+    for TTFT only when the timed-out request had not yet produced a first token (one that had
+    keeps its measured TTFT). A timeout record with no deadline value is an error, never a silent
+    drop. The summary flags every reported percentile that falls in the censored tail as a lower
+    bound (`e2e_is_censored_lower_bound` for any of end-to-end p50, p95 and p99, with
+    `p99_is_censored_lower_bound` for p99 alone; `ttft_is_censored_lower_bound` for any TTFT
+    percentile).
     Only a whole-request deadline or a read stall is a `timeout`; a failed connect or write, or
     the load generator's own pool wait, is an `error` with its cause recorded.
   - *Window.* A request belongs to the measurement window by its send time (start inclusive, end
@@ -458,9 +460,12 @@ them, and the harness must agree with it.
     requested token count is `ok` and visible content is not required. A `stop`, `tool_calls` or
     `function_call` finish under that flag that produced fewer tokens than requested is
     `length_truncated` (it stopped short of the fixed length; the label is reused), and one with no
-    tokens at all is `empty_visible_answer`. If the requested length is unknown, the
-    empty-visible-answer rule applies as it does without the flag. The no-visible-answer exception
-    never extends to a non-`length` finish.
+    tokens at all is `empty_visible_answer`. One at or above the requested count is `ok` only when
+    it has a visible answer (a tool call counts as visible); all-reasoning output is
+    `empty_visible_answer`. If the requested length is unknown, the empty-visible-answer rule
+    applies as it does without the flag. The no-visible-answer exception never extends to a
+    non-`length` finish. A `length` finish with no tokens and an unknown requested length is `ok`,
+    but it has no first token and so no TTFT, which means it can never be a good request.
   - *Inter-token latency.* The per-token estimator exists only when every token-carrying chunk
     carries a cumulative usage count (`continuous_usage_stats`): each gap between token-carrying
     chunks is divided by that chunk's token count. Otherwise the harness reports inter-chunk latency

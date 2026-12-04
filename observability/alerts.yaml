@@ -12,7 +12,15 @@
 # The ratio is a plain division, guarded by a minimum volume (the denominator rate must exceed
 # 0.1 requests per second). The old `clamp_min(denominator, 1)` turned the ratio into the raw ok
 # rate below 1 req/s, so 0.5 req/s of perfect traffic paged and an idle gateway (0 / 1 = 0)
-# paged after 5 minutes (issue #66). With no traffic at all, 0 / 0 is NaN and nothing fires.
+# paged after 5 minutes (issue #66). Empty-vector cases, which PromQL handles quietly:
+#   - idle gateway, series present but flat at zero: 0 / 0 is NaN, `NaN < 0.99` is false, and
+#     the volume guard is false too, so nothing fires.
+#   - no series at all (a fresh start with no traffic): the denominator is an empty vector, so
+#     the whole expression is empty and nothing fires.
+#   - failing traffic but NO `ok` series yet (the gateway restarted into a total outage): the
+#     numerator `sum(rate(...{outcome="ok"}[5m]))` is an empty vector, not 0, and an empty
+#     numerator would make the ratio empty so the alert could never fire. `or vector(0)`
+#     turns it into 0, the ratio is 0 < 0.99, and it pages.
 # Trade-off: below 0.1 req/s (one request every ten seconds) the alert is silent by design.
 # Rule unit tests: observability/tests/alerts_test.yaml (`promtool test rules`).
 groups:
@@ -36,7 +44,7 @@ groups:
 
       - alert: SuccessRateBelowSLO
         expr: |
-          sum(rate(gateway_requests_total{outcome="ok"}[5m]))
+          (sum(rate(gateway_requests_total{outcome="ok"}[5m])) or vector(0))
           /
           sum(rate(gateway_requests_total{outcome!~"unauthorized|rate_limited"}[5m]))
           < 0.99

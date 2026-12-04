@@ -24,6 +24,8 @@ Measurement rules the flags control:
 - ``--expect-length-stop``: for fixed-length workloads, ``finish_reason=length`` at the
   requested token count is the intended finish and counts as ``ok``. Without it a length stop
   is ``length_truncated`` and does not count toward goodput.
+- ``--levels``: concurrency levels, each at least 1 and each once (a repeat would overwrite its
+  ``records-c<N>.jsonl``). Bad values exit with status 2 before any request is sent.
 - ``--usd-per-hour``: also report the best-cost point, the passing level with the lowest cost
   per million SLO-compliant output tokens. It need not be contiguous with the ceiling.
 
@@ -134,9 +136,48 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return build_parser().parse_args(argv)
 
 
+def _parse_levels(raw: str) -> list[int] | str:
+    """The concurrency levels in ``raw``, or a message saying why they are refused.
+
+    Blank entries (a trailing comma, stray spaces) are skipped. Every level must be an integer
+    of at least 1 and appear once: ``records-c<N>.jsonl`` is named by the level, so a repeat would
+    overwrite the first measurement, and the summary refuses two levels at one load.
+    """
+    levels: list[int] = []
+    for part in (x.strip() for x in raw.split(",")):
+        if not part:
+            continue
+        try:
+            levels.append(int(part))
+        except ValueError:
+            return f"--levels must be comma-separated integers; got {part!r}"
+    if not levels:
+        return "--levels needs at least one concurrency level"
+    bad = [c for c in levels if c < 1]
+    if bad:
+        return f"--levels must all be positive (at least 1); got {bad[0]}"
+    repeated = sorted({c for c in levels if levels.count(c) > 1})
+    if repeated:
+        return (
+            f"--levels has a duplicate value ({', '.join(map(str, repeated))}): each level may "
+            "appear once, or its records file would be overwritten"
+        )
+    return levels
+
+
 def _validate(args: argparse.Namespace, slo: Slo) -> None:
-    """Refuse settings that would make the run's numbers meaningless (exit status 2)."""
+    """Refuse settings that would make the run's numbers meaningless (exit status 2).
+
+    Everything is checked before the first request is sent, so a bad flag cannot cost a
+    measurement.
+    """
     parser = build_parser()
+    if args.profile == "sweep":
+        parsed = _parse_levels(args.levels)
+        if isinstance(parsed, str):
+            parser.error(parsed)
+    elif args.base_concurrency < 1:
+        parser.error(f"--base-concurrency must be at least 1; got {args.base_concurrency}")
     if args.warmup_requests < 0 or args.warmup_requests >= args.requests_per_level:
         parser.error(
             f"--warmup-requests must be at least 0 and below --requests-per-level "
@@ -151,13 +192,19 @@ def _validate(args: argparse.Namespace, slo: Slo) -> None:
         )
 
 
+def _request_shape(args: argparse.Namespace, slo: Slo) -> tuple[int, int]:
+    """(prompt tokens, output tokens) the run sends: the overrides, else the SLO file's."""
+    return (args.prompt_tokens or slo.prompt_tokens, args.output_tokens or slo.output_tokens)
+
+
 def _spec(args: argparse.Namespace, slo: Slo) -> RequestSpec:
+    prompt_tokens, output_tokens = _request_shape(args, slo)
     return RequestSpec(
         base_url=args.base_url,
         api_key=args.api_key or None,
         model=args.model,
-        prompt_tokens=args.prompt_tokens or slo.prompt_tokens,
-        output_tokens=args.output_tokens or slo.output_tokens,
+        prompt_tokens=prompt_tokens,
+        output_tokens=output_tokens,
         deadline_s=args.deadline_s,
         expect_length_stop=args.expect_length_stop,
     )
@@ -204,7 +251,8 @@ async def _measure_level(
 
 async def _run_sweep(args: argparse.Namespace, slo: Slo, out_dir: Path) -> dict[str, Any]:
     spec = _spec(args, slo)
-    levels = [int(x) for x in args.levels.split(",") if x.strip()]
+    levels = _parse_levels(args.levels)
+    assert isinstance(levels, list)  # _validate has already refused anything else
     results: list[dict[str, Any]] = []
     for concurrency in levels:
         print(
@@ -302,6 +350,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    prompt_tokens, output_tokens = _request_shape(args, slo)
     runner = _run_spike if args.profile == "spike" else _run_sweep
     started = time.time()
     result = asyncio.run(runner(args, slo, out_dir))
@@ -316,8 +365,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "expect_length_stop": args.expect_length_stop,
         "usd_per_hour": args.usd_per_hour,
         "slo": {
-            "prompt_tokens": slo.prompt_tokens,
-            "output_tokens": slo.output_tokens,
+            # The request shape the run actually used (the overrides when given), not the file's.
+            "prompt_tokens": prompt_tokens,
+            "output_tokens": output_tokens,
             "ttft_p95_ms": slo.ttft_p95_ms,
             "e2e_p99_s": slo.e2e_p99_s,
             "success_rate": slo.success_rate,

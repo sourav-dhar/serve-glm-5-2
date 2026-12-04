@@ -104,7 +104,8 @@ tests:
         exp_alerts: []
 
   # Idle gateway: every series flat at zero. The old clamp gave 0 / 1 = 0 and paged after 5
-  # minutes. 0 / 0 is NaN now, and the volume guard is false too, so nothing fires.
+  # minutes. Now 0 / 0 is NaN, `NaN < 0.99` is false, and the volume guard is false too, so
+  # nothing fires.
   - interval: 1m
     input_series:
       - series: 'gateway_requests_total{identity="a", outcome="ok"}'
@@ -134,12 +135,65 @@ tests:
               summary: "Success rate below 99%"
               description: "Under 99% of offered requests succeeded. Truncated streams, shed (429) requests, pool-timeout 503s and errors all count against the success rate; only unauthorized and per-tenant rate-limited requests are excluded. Sustained shedding pages by design, because it is an SLO miss (FACTS section 5). Check for a dying pool, whether fallback is engaging, and the shed, truncated and pool_timeout series on the goodput dashboard."
 
-  # Below the volume guard: 0.05 req/s, all failing. Too little traffic to judge a ratio, so
-  # the alert stays silent by design.
+  # Below the volume guard: ok 2 per minute (0.033 req/s) and truncated 3 per minute
+  # (0.05 req/s), total 0.083 req/s, ratio 0.4. The ratio is far under 0.99, so only the volume
+  # guard (total > 0.1) keeps it quiet. Too little traffic to judge a ratio: silent by design.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{identity="a", outcome="ok"}'
+        values: "0+2x30"
+      - series: 'gateway_requests_total{identity="a", outcome="truncated"}'
+        values: "0+3x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SuccessRateBelowSLO
+        exp_alerts: []
+
+  # The same 0.4 ratio just above the guard: ok 12 per minute (0.2 req/s), truncated 18 per
+  # minute (0.3 req/s), total 0.5 req/s. The guard passes, so it fires.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{identity="a", outcome="ok"}'
+        values: "0+12x30"
+      - series: 'gateway_requests_total{identity="a", outcome="truncated"}'
+        values: "0+18x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SuccessRateBelowSLO
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Success rate below 99%"
+              description: "Under 99% of offered requests succeeded. Truncated streams, shed (429) requests, pool-timeout 503s and errors all count against the success rate; only unauthorized and per-tenant rate-limited requests are excluded. Sustained shedding pages by design, because it is an SLO miss (FACTS section 5). Check for a dying pool, whether fallback is engaging, and the shed, truncated and pool_timeout series on the goodput dashboard."
+
+  # Total outage after a restart: 10 req/s, all failing, and NO `ok` series has ever existed.
+  # The numerator selector matches nothing, so `or vector(0)` supplies 0 and the ratio is
+  # 0 / 10 = 0 < 0.99 with the guard (10 > 0.1) true. Without the wrapper the ratio would be an
+  # empty vector and this would stay silent through the worst outage.
   - interval: 1m
     input_series:
       - series: 'gateway_requests_total{identity="a", outcome="truncated"}'
-        values: "0+3x30"
+        values: "0+300x30"
+      - series: 'gateway_requests_total{identity="a", outcome="error"}'
+        values: "0+300x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SuccessRateBelowSLO
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Success rate below 99%"
+              description: "Under 99% of offered requests succeeded. Truncated streams, shed (429) requests, pool-timeout 503s and errors all count against the success rate; only unauthorized and per-tenant rate-limited requests are excluded. Sustained shedding pages by design, because it is an SLO miss (FACTS section 5). Check for a dying pool, whether fallback is engaging, and the shed, truncated and pool_timeout series on the goodput dashboard."
+
+  # Only excluded outcomes, no ok and no failing series: the denominator selector matches
+  # nothing, so the denominator is an empty vector and the alert cannot fire, even though the
+  # numerator falls back to 0.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{identity="anonymous", outcome="unauthorized"}'
+        values: "0+600x30"
     alert_rule_test:
       - eval_time: 15m
         alertname: SuccessRateBelowSLO

@@ -24,6 +24,8 @@ ALERTS = ROOT / "observability" / "alerts.yaml"
 RULE_TESTS = ROOT / "observability" / "tests" / "alerts_test.yaml"
 
 NUMERATOR = 'sum(rate(gateway_requests_total{outcome="ok"}[5m]))'
+# No ok series is an EMPTY vector, not 0; `or vector(0)` makes it 0 so a total outage still pages.
+WRAPPED_NUMERATOR = f"({NUMERATOR} or vector(0))"
 DENOMINATOR = 'sum(rate(gateway_requests_total{outcome!~"unauthorized|rate_limited"}[5m]))'
 MIN_VOLUME = 0.1  # requests per second below which the ratio is not judged
 ALERT = "SuccessRateBelowSLO"
@@ -46,7 +48,10 @@ def _norm(expr: str) -> str:
 
 def test_success_rate_expr_is_exactly_ok_over_everything_but_the_two_exclusions() -> None:
     expr = _norm(_success_rule()["expr"])
-    assert expr == f"{NUMERATOR} / {DENOMINATOR} < 0.99 and {DENOMINATOR} > {MIN_VOLUME}"
+    assert expr == (f"{WRAPPED_NUMERATOR} / {DENOMINATOR} < 0.99 and {DENOMINATOR} > {MIN_VOLUME}")
+    assert NUMERATOR in expr  # the ok selector is still the numerator
+    # The denominator is NOT wrapped: with no traffic at all the alert must stay silent.
+    assert f"({DENOMINATOR} or" not in expr and f"{DENOMINATOR} or vector" not in expr
 
 
 def test_success_rate_expr_has_no_clamp() -> None:
@@ -126,24 +131,53 @@ def _min_volume(expr: str) -> float:
     return float(match.group(1))
 
 
+def _evaluate(
+    numerator: float | None,
+    denominator: float | None,
+    *,
+    wrapped: bool,
+    threshold: float,
+    min_volume: float,
+) -> tuple[bool, float]:
+    """PromQL semantics of ``(num [or vector(0)]) / den < threshold and den > min_volume``.
+
+    ``None`` is an EMPTY vector (no series matched the selector). An empty operand makes a
+    binary operation empty, so nothing fires, unless ``or vector(0)`` replaced an empty
+    numerator with 0. 0 / 0 is NaN and ``NaN < x`` is false (the sample is dropped).
+    """
+    if numerator is None and wrapped:
+        numerator = 0.0
+    if numerator is None or denominator is None:
+        return False, float("nan")
+    if denominator == 0:
+        ratio = float("nan") if numerator == 0 else float("inf")
+    else:
+        ratio = numerator / denominator
+    return (ratio < threshold) and (denominator > min_volume), ratio
+
+
 def _ratio_fires(test: dict[str, Any], eval_s: float) -> tuple[bool, float]:
     expr = _success_rule()["expr"]
     ok_label, excluded = _matchers(expr)
     interval_s = _to_seconds(test["interval"])
-    numerator = denominator = 0.0
+    ok_rates: list[float] = []
+    den_rates: list[float] = []
     for entry in test["input_series"]:
         labels, samples = _parse_series(entry, interval_s)
         rate = _rate(samples, interval_s, eval_s)
         outcome = labels["outcome"]
         if outcome == ok_label:
-            numerator += rate
+            ok_rates.append(rate)
         if not excluded.fullmatch(outcome):  # outcome!~"..." keeps everything else
-            denominator += rate
-    if denominator == 0:  # division by zero yields no sample in PromQL: nothing can fire
-        return False, float("nan")
-    ratio = numerator / denominator
-    guarded = denominator > _min_volume(expr)  # `and <denominator> > N`: enough traffic to judge
-    return ratio < _threshold(expr) and guarded, ratio
+            den_rates.append(rate)
+    # sum() over zero matching series is an empty vector, over some series a number.
+    return _evaluate(
+        sum(ok_rates) if ok_rates else None,
+        sum(den_rates) if den_rates else None,
+        wrapped="or vector(0)" in _norm(expr),
+        threshold=_threshold(expr),
+        min_volume=_min_volume(expr),
+    )
 
 
 def _to_seconds(duration: str) -> float:
@@ -260,3 +294,69 @@ def test_old_clamp_would_have_paged_on_healthy_low_traffic_and_idle() -> None:
         if den < 1 and not t["alert_rule_test"][-1]["exp_alerts"] and ok / max(den, 1.0) < 0.99:
             return
     raise AssertionError("no quiet case that the old clamp would have paged")
+
+
+# --- the evaluator models empty vectors the way PromQL does ----------------------------------
+
+
+def test_empty_numerator_with_the_or_vector_wrapper_is_zero_and_fires() -> None:
+    fires, ratio = _evaluate(None, 10.0, wrapped=True, threshold=0.99, min_volume=0.1)
+    assert fires and ratio == 0.0
+
+
+def test_empty_numerator_without_the_wrapper_is_an_empty_ratio_and_cannot_fire() -> None:
+    fires, ratio = _evaluate(None, 10.0, wrapped=False, threshold=0.99, min_volume=0.1)
+    assert not fires and ratio != ratio  # NaN stands for "no sample"
+
+
+def test_empty_denominator_never_fires_even_with_the_wrapper() -> None:
+    assert not _evaluate(None, None, wrapped=True, threshold=0.99, min_volume=0.1)[0]
+    assert not _evaluate(0.0, None, wrapped=True, threshold=0.99, min_volume=0.1)[0]
+
+
+def test_zero_over_zero_is_nan_and_does_not_fire() -> None:
+    fires, ratio = _evaluate(0.0, 0.0, wrapped=True, threshold=0.99, min_volume=0.1)
+    assert not fires and ratio != ratio
+
+
+def test_volume_guard_is_strictly_greater_than() -> None:
+    assert not _evaluate(0.0, 0.1, wrapped=True, threshold=0.99, min_volume=0.1)[0]
+    assert _evaluate(0.0, 0.11, wrapped=True, threshold=0.99, min_volume=0.1)[0]
+
+
+def test_rule_test_file_has_a_failing_stream_with_no_ok_series_that_fires() -> None:
+    tests = yaml.safe_load(RULE_TESTS.read_text())["tests"]
+    hits = [
+        t
+        for t in tests
+        if t["alert_rule_test"][-1]["exp_alerts"]
+        and "ok" not in {_parse_series(e, 60.0)[0]["outcome"] for e in t["input_series"]}
+    ]
+    assert hits, "need a no-ok-series outage case that pages"
+    for t in hits:
+        fires, ratio = _ratio_fires(t, 900.0)
+        assert fires and ratio == 0.0
+
+
+def test_rule_test_file_exercises_the_volume_guard_with_a_low_ratio() -> None:
+    """A case whose ratio is below the threshold but whose volume is under the guard, paired
+    with one of the same ratio above the guard that fires."""
+    tests = yaml.safe_load(RULE_TESTS.read_text())["tests"]
+    expr = _success_rule()["expr"]
+    below, above = [], []
+    for t in tests:
+        interval_s = _to_seconds(t["interval"])
+        rates = {}
+        for e in t["input_series"]:
+            labels, samples = _parse_series(e, interval_s)
+            rates[labels["outcome"]] = _rate(samples, interval_s, 900.0)
+        total = sum(rates.values())
+        ratio = rates.get("ok", 0.0) / total if total else 1.0
+        if 0 < total <= _min_volume(expr) and ratio < _threshold(expr):
+            below.append(round(ratio, 6))
+            assert not t["alert_rule_test"][-1]["exp_alerts"]
+        fired = bool(t["alert_rule_test"][-1]["exp_alerts"])
+        if total > _min_volume(expr) and ratio < _threshold(expr) and "ok" in rates and fired:
+            above.append(round(ratio, 6))
+    assert below, "need a low-ratio case under the volume guard"
+    assert set(below) & set(above), "need the same ratio above the guard that fires"

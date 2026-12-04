@@ -98,8 +98,9 @@ class DoneTracker:
       (the marker can span two network chunks). A model quoting the text inside a JSON
       content delta cannot match, because a newline is escaped there.
     * ``error_frame``: a ``data:`` line whose JSON object has a top-level ``error`` member
-      that is a non-empty object or string, or true. vLLM sends such a frame and then
-      ``[DONE]`` when it fails mid-stream.
+      that is a non-empty object or string, or true, or whose top-level ``object`` is
+      ``"error"`` (vLLM's unwrapped error object). vLLM sends such a frame and then
+      ``[DONE]`` when it fails mid-stream. The harness is aligned to the same two rules.
     * ``bad_finish``: the first choice-0 ``finish_reason`` that is not stop, length,
       tool_calls or function_call (for example ``abort``, ``content_filter``, ``error``).
 
@@ -110,9 +111,15 @@ class DoneTracker:
     complete answer; the harness decides that with ``expect_length_stop`` and its verdict is
     the study's. Likewise a clean ``[DONE]`` followed by a late transport error stays ``ok``.
 
-    Lines are reassembled in a bounded buffer (``_MAX_LINE_BYTES``); an overlong line is
-    skipped, not parsed. Call :meth:`close` when the upstream ends so an unterminated final
-    line is still judged.
+    Decision: ``[DONE]`` with no ``finish_reason`` seen at all is also clean here. The
+    gateway cannot know whether a finish reason was expected (the harness scores that
+    stream as ``upstream_truncated``), so the gateway's ``ok`` is a transport-level verdict
+    and the harness's is the study's.
+
+    Lines are reassembled in a bounded buffer (``_MAX_LINE_BYTES``, 64 KiB; the harness
+    parser's cap is 1 MiB, so a 64 KiB to 1 MiB error or finish frame is judged by the
+    harness only); an overlong line is skipped, not parsed. Call :meth:`close` when the
+    upstream ends so an unterminated final line is still judged.
     """
 
     def __init__(self) -> None:
@@ -135,15 +142,21 @@ class DoneTracker:
         """The bytes needed to end the event in progress before the gateway adds a frame.
 
         Nothing if nothing was relayed or the stream already ended on a blank line; one
-        newline if it ended on a single line break; two if it was cut mid-line. Without
-        this, the gateway's frame would merge into a half-sent upstream frame.
+        newline if it ended on a single LF line break; two if it was cut mid-line or right
+        after a bare CR (which a following LF would turn into a single CRLF line end).
+        Without this, the gateway's frame would merge into a half-sent upstream frame.
         """
         tail = self._last
         if not tail:
             return b""
         if tail.endswith((b"\n\n", b"\r\r", b"\r\n\r\n", b"\n\r\n", b"\r\n\r", b"\n\r")):
             return b""
-        if tail.endswith((b"\n", b"\r")):
+        if tail.endswith(b"\r"):
+            # A bare CR: the stream was cut right after the CR of a CRLF pair. A single `\n`
+            # would complete that pair into ONE line end and merge the gateway frame into the
+            # cut event, so end the line and add a blank one.
+            return b"\n\n"
+        if tail.endswith(b"\n"):
             return b"\n"
         return b"\n\n"
 
@@ -214,7 +227,9 @@ class DoneTracker:
             return
         if not isinstance(obj, dict):
             return
-        if _is_error_value(obj.get("error")):
+        if _is_error_value(obj.get("error")) or obj.get("object") == "error":
+            # vLLM's own unwrapped error object is {"object": "error", "message": ..., "code": ...}
+            # with no `error` member; the OpenAI-style wrapper is {"error": {...}}.
             self.error_frame = True
         if self.bad_finish is None:
             self.bad_finish = _bad_finish_reason(obj.get("choices"))
@@ -385,11 +400,14 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
         if not wants_stream:
             try:
                 result = await fallback.complete_chat(body, **kwargs)
+                # Render first: a result that cannot be rendered (NaN or -inf from upstream)
+                # raises here and must count once, as an error, never as ok as well.
+                response = JSONResponse(result)
                 record_outcome(identity, "ok")
                 E2E.labels(identity=identity, model=model).observe(
                     time.perf_counter() - request_start
                 )
-                return JSONResponse(result)
+                return response
             except PoolExhausted:
                 record_outcome(identity, "pool_timeout")
                 return _saturated_response()
@@ -476,7 +494,9 @@ def create_app(config: Optional[Config] = None) -> FastAPI:
                     # It is `truncated`, not `error`: the client already holds part of an
                     # answer, and we never replay onto another pool.
                     record_outcome(identity, "truncated")
-                    if not done.error_frame:  # the upstream's own error frame is the signal
+                    # No gateway frame when the upstream already sent its own error frame, and
+                    # none after [DONE]: clients stop reading there, so it would go unseen.
+                    if not done.error_frame and not done.seen:
                         yield done.terminator() + _TRUNCATED_FRAME
             finally:
                 E2E.labels(identity=identity, model=model).observe(

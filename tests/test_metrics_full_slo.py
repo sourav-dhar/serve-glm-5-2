@@ -1293,3 +1293,83 @@ def test_the_estimate_note_appears_for_either_count_and_reads_exactly() -> None:
         "so the primary cost token count includes estimates (one token per streamed delta, "
         "which undercounts under MTP and so overstates cost)"
     )
+
+
+# --- second review: every reported e2e percentile in the censored tail is flagged -------------
+
+
+def test_e2e_p95_in_the_censored_tail_is_flagged() -> None:
+    # 6 ok at 4 s, 4 timeouts censored at 30 s: n=10, p95 rank 8.55, upper point index 9.
+    records = [ok(e2e=4.0) for _ in range(6)] + [timeout() for _ in range(4)]
+    s = summarize(records, SLO, 10.0, timeout_s=30.0)
+    assert s["raw"]["e2e_p99_s"] == pytest.approx(30.0)
+    assert s["e2e_p95_s"] == 30.0  # the deadline, an imputed value, not a measurement
+    assert s["e2e_is_censored_lower_bound"] is True
+    assert s["e2e_p50_s"] == 4.0  # the median still lies on measured values
+
+
+def test_e2e_flag_is_false_without_timeouts_and_under_completed_only() -> None:
+    clean = summarize([ok(e2e=4.0) for _ in range(10)], SLO, 10.0)
+    assert clean["e2e_is_censored_lower_bound"] is False
+    records = [ok(e2e=4.0) for _ in range(6)] + [timeout() for _ in range(4)]
+    s = summarize(records, SLO, 10.0, population="completed_only")
+    assert s["e2e_is_censored_lower_bound"] is False
+
+
+def test_e2e_flag_covers_the_median_and_p95_not_only_p99() -> None:
+    # 4 ok, 6 timeouts: the median (rank 4.5, upper index 5) is already a timeout.
+    median = summarize(
+        [ok(e2e=4.0) for _ in range(4)] + [timeout() for _ in range(6)], SLO, 10.0, timeout_s=30.0
+    )
+    assert median["e2e_is_censored_lower_bound"] is True
+    # The p99 flag alone is not enough when a measured request is slower than the deadline: 94 ok
+    # at 4 s, 5 timeouts at 30 s and one measured 99 s request. p99 lands on the measured 99 s
+    # value, p95 on a timeout: the p99 flag is False but the e2e flag is True.
+    records = [ok(e2e=4.0) for _ in range(94)] + [timeout() for _ in range(5)] + [ok(e2e=99.0)]
+    s = summarize(records, SLO, 10.0, timeout_s=30.0)
+    assert s["p99_is_censored_lower_bound"] is False
+    assert s["e2e_is_censored_lower_bound"] is True
+
+
+def test_e2e_flag_per_percentile_boundaries() -> None:
+    # 96 ok + 4 timeouts: p95 rank 94.05 (indices 94, 95, both ok): measured. p99 is censored.
+    s = summarize(
+        [ok(e2e=4.0) for _ in range(96)] + [timeout() for _ in range(4)], SLO, 10.0, timeout_s=30.0
+    )
+    assert s["p99_is_censored_lower_bound"] is True
+    assert s["e2e_is_censored_lower_bound"] is True
+    # 100 ok, 1 timeout: p99 rank 99 -> measured: nothing censored among the reported percentiles.
+    t = summarize([ok(e2e=4.0) for _ in range(100)] + [timeout()], SLO, 10.0, timeout_s=30.0)
+    assert t["p99_is_censored_lower_bound"] is False
+    assert t["e2e_is_censored_lower_bound"] is False
+
+
+def test_a_null_outcome_in_a_jsonl_row_is_derived_like_a_missing_one() -> None:
+    base = {"ttft_s": 0.5, "e2e_s": 3.0, "output_tokens": 12, "status": 200, "success": True}
+    assert RequestRecord.from_json({**base, "outcome": None}).outcome == "ok"
+    shed = {"ttft_s": None, "e2e_s": None, "output_tokens": 0, "status": 429, "outcome": None}
+    assert RequestRecord.from_json(shed).outcome == "shed"
+    assert RequestRecord.from_json({**base, "outcome": ""}).outcome == "ok"
+    err = {"ttft_s": None, "e2e_s": None, "output_tokens": 0, "status": 500, "outcome": None}
+    assert RequestRecord.from_json(err).outcome == "error"
+    with pytest.raises(ValueError):  # an unknown name is still refused
+        RequestRecord.from_json({**base, "outcome": "bogus"})
+
+
+def test_e2e_flag_follows_each_reported_percentile_on_its_own() -> None:
+    # Measured requests slower than the deadline let an imputed value sit mid-ranking, so one
+    # percentile can land on it while the others land on measurements.
+    def flag(fast: int, slow: int) -> bool:
+        records = [ok(e2e=4.0) for _ in range(fast)] + [timeout()]
+        records += [ok(e2e=99.0) for _ in range(slow)]
+        return bool(summarize(records, SLO, 10.0, timeout_s=30.0)["e2e_is_censored_lower_bound"])
+
+    # n=11: only the median has an exact rank (5) and it is the timeout; p95 and p99 are 99 s.
+    assert flag(5, 5) is True
+    # one request either side moves the median off the timeout (rank 5 is then a measurement).
+    assert flag(4, 6) is False
+    assert flag(6, 4) is False
+    # n=21: p95 has the exact rank 19, the timeout; the median and p99 are measurements.
+    assert flag(19, 1) is True
+    assert flag(18, 2) is False
+    assert flag(20, 0) is True  # n=21, the timeout is last: p99 rank 19.8 -> index 20 is it

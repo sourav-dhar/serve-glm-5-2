@@ -1158,12 +1158,13 @@ def test_fixed_length_stop_prefers_the_usage_count_over_the_client_count() -> No
     assert _score(body, expect_length_stop=True, requested_max_tokens=4).outcome is Outcome.OK
 
 
-def test_fixed_length_stop_at_or_above_the_requested_count_is_ok_without_visible_text() -> None:
+def test_fixed_length_stop_at_or_above_the_requested_count_needs_a_visible_answer() -> None:
     body = _stream(_frame({"reasoning_content": "ab"}), _frame({}, "stop"), _usage(3), DONE)
     r = _score(body, expect_length_stop=True, requested_max_tokens=3)
     assert r.visible_tokens == 0
-    assert r.outcome is Outcome.OK
-    assert _score(body, expect_length_stop=True, requested_max_tokens=2).outcome is Outcome.OK
+    assert r.outcome is Outcome.EMPTY_VISIBLE_ANSWER  # the exception is for finish length only
+    visible = _stream(_frame({"content": "ab"}), _frame({}, "stop"), _usage(3), DONE)
+    assert _score(visible, expect_length_stop=True, requested_max_tokens=2).outcome is Outcome.OK
 
 
 def test_fixed_length_stop_with_zero_usage_tokens_is_empty_not_short() -> None:
@@ -1185,7 +1186,7 @@ def test_without_the_flag_requested_tokens_do_not_change_a_stop() -> None:
     assert _score(body, requested_max_tokens=99).outcome is Outcome.OK
 
 
-@pytest.mark.parametrize("value", [False, "", None, {}, 0])
+@pytest.mark.parametrize("value", [False, "", None, {}, 0, []])
 def test_falsy_error_values_are_not_errors(value: Any) -> None:
     body = _stream(
         b"data: " + json.dumps({"error": value}).encode() + b"\n\n",
@@ -1200,7 +1201,7 @@ def test_falsy_error_values_are_not_errors(value: Any) -> None:
 
 @pytest.mark.parametrize(
     ("value", "want"),
-    [("boom", "error"), ({"message": "m"}, "error"), ({"type": "oops"}, "oops")],
+    [("boom", "error"), ({"message": "m"}, "error"), ({"type": "oops"}, "oops"), (True, "error")],
 )
 def test_non_empty_error_values_are_errors(value: Any, want: str) -> None:
     r = _score(b"data: " + json.dumps({"error": value}).encode() + b"\n\n" + DONE)
@@ -1385,3 +1386,102 @@ def test_the_buffer_is_emptied_once_an_over_long_line_is_being_skipped() -> None
     p.feed(b"\n", 0.3)
     assert p._skipping is False
     assert p.finish(0.4).n_malformed_frames == 1
+
+
+# --------------------------------------------------------------------------------------------
+# second review: the full fixed-length classification table, derived from FACTS section 5
+#
+# Written from the wording of FACTS section 5 (the WP-04 "Truncation" implementation note), not
+# from the parser. The rules, for a fixed-length workload (``expect_length_stop``):
+#   - finish ``length``: ``ok`` when the token count (usage if present, else the client count)
+#     reaches the requested count, or when the requested count is unknown; otherwise
+#     ``length_truncated``. Visible content is never required.
+#   - finish ``stop`` / ``tool_calls`` / ``function_call``: no tokens at all is
+#     ``empty_visible_answer``; fewer than requested is ``length_truncated``; at or above the
+#     requested count it is ``ok`` only with a visible answer (a tool call is visible), else
+#     ``empty_visible_answer``: "the no-visible-answer exception never extends to a non-length
+#     finish". With the requested count unknown the plain rule applies: visible tokens needed.
+
+REQUESTED = 5
+
+
+def _expected_fixed_length(
+    finish: str, tokens: int, visible: int, requested: int | None
+) -> Outcome:
+    if finish == "length":
+        if requested is not None and tokens < requested:
+            return Outcome.LENGTH_TRUNCATED
+        return Outcome.OK
+    if requested is None:
+        return Outcome.OK if visible > 0 else Outcome.EMPTY_VISIBLE_ANSWER
+    if tokens == 0:
+        return Outcome.EMPTY_VISIBLE_ANSWER
+    if tokens < requested:
+        return Outcome.LENGTH_TRUNCATED
+    return Outcome.OK if visible > 0 else Outcome.EMPTY_VISIBLE_ANSWER
+
+
+def _fixed_length_body(finish: str, tokens: int, visible: int, usage: bool) -> bytes:
+    kind = "tool_calls" if finish == "tool_calls" else "content"
+    visible_delta: dict[str, Any] = (
+        {"tool_calls": [{"index": 0, "function": {"arguments": "x"}}]}
+        if kind == "tool_calls"
+        else {"content": "x"}
+    )
+    frames = [_frame({"reasoning_content": "r"}) for _ in range(tokens - visible)]
+    frames += [_frame(visible_delta) for _ in range(visible)]
+    frames.append(_frame({}, finish))
+    if usage:
+        frames.append(_usage(tokens))
+    frames.append(DONE)
+    return _stream(*frames)
+
+
+_FIXED_LENGTH_SHAPES = [
+    (0, 0),  # nothing generated
+    (3, 0),  # short of the requested count, all reasoning
+    (3, 2),  # short, with a visible part
+    (5, 0),  # exactly the requested count, all reasoning
+    (5, 3),  # exactly the requested count, with a visible part
+    (7, 0),  # over the requested count, all reasoning
+    (7, 7),  # over, all visible
+]
+
+
+@pytest.mark.parametrize(
+    "requested", [REQUESTED, None], ids=["requested-known", "requested-unknown"]
+)
+@pytest.mark.parametrize("usage", [True, False], ids=["usage", "no-usage"])
+@pytest.mark.parametrize(("tokens", "visible"), _FIXED_LENGTH_SHAPES)
+@pytest.mark.parametrize("finish", ["stop", "tool_calls", "function_call", "length"])
+def test_fixed_length_classification_table(
+    finish: str, tokens: int, visible: int, usage: bool, requested: int | None
+) -> None:
+    body = _fixed_length_body(finish, tokens, visible, usage)
+    r = _score(body, expect_length_stop=True, requested_max_tokens=requested)
+    assert (r.client_tokens, r.visible_tokens) == (tokens, visible)  # the fixture is what it says
+    want = _expected_fixed_length(finish, tokens, visible, requested)
+    assert r.outcome is want, (finish, tokens, visible, usage, requested)
+
+
+def test_fixed_length_table_names_the_cell_the_review_found() -> None:
+    # stop finish, at the requested count, every token a reasoning token: not ok.
+    body = _fixed_length_body("stop", REQUESTED, 0, usage=True)
+    r = _score(body, expect_length_stop=True, requested_max_tokens=REQUESTED)
+    assert r.outcome is Outcome.EMPTY_VISIBLE_ANSWER
+    # the same tokens with a finish of length stay ok: that is the one exception.
+    ok = _fixed_length_body("length", REQUESTED, 0, usage=True)
+    assert _score(ok, expect_length_stop=True, requested_max_tokens=REQUESTED).outcome is Outcome.OK
+
+
+def test_an_over_long_line_completed_within_one_feed_adds_to_the_malformed_count() -> None:
+    # Two malformed lines, then a line over the cap that ends inside the same feed: 1 + 1 + 1.
+    # (Kills the mutant that assigns ``= 1`` instead of adding; a hypothesis test only caught it
+    # by luck.)
+    cap = 32
+    body = b"bad\nbad\n" + b"z" * 40 + b"\n"
+    p = StreamParser(started_at=0.0, max_line_bytes=cap)
+    p.feed(body, 0.1)
+    assert p.finish(0.2).n_malformed_frames == 3
+    # and the same bytes split anywhere give the same count
+    assert _feed_all(body, chunk=5, cap=cap)[0].n_malformed_frames == 3

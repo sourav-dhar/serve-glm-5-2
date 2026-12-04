@@ -36,7 +36,9 @@ engines can serve within the SLO.
 `gateway_saturated`) and `error` all count against it. Sustained shedding pages by
 design: it is an SLO miss, not a healthy hold-the-line.
 The alert only judges a ratio when the offered rate is above 0.1 requests per second;
-an idle or near-idle gateway stays quiet.
+an idle or near-idle gateway stays quiet. A total outage still pages even if no `ok`
+request has ever been counted since the gateway started: the numerator falls back to 0
+(`or vector(0)`), so the ratio is 0 rather than empty.
 
 **Do:** open the "Success rate, outcomes, and fallbacks" panel and see which outcome
 is climbing.
@@ -45,7 +47,10 @@ is climbing.
   `[DONE]`, was cut mid-flight, carried an in-stream `error` frame, or finished with a
   non-clean `finish_reason` such as `abort` or `content_filter`. (`finish_reason=length`
   is counted `ok` at the gateway, which cannot know whether the client expected it; the
-  harness judges that.) Treat it like "a pool dies" below.
+  harness judges that. Likewise `[DONE]` with no `finish_reason` at all is `ok` at the
+  gateway, though the harness scores it `upstream_truncated`.) Treat it like "a pool dies"
+  below. The gateway judges an error frame only up to 64 KiB per line (the harness, 1 MiB),
+  and adds no `upstream_truncated` frame after `[DONE]`, since clients stop reading there.
   **A mid-stream cut is outcome `truncated`, not `error`, so the `NoHealthyUpstream`
   alert, which watches `error` together with fallbacks, does not see it.** `truncated`
   shows up only in this success-rate alert.

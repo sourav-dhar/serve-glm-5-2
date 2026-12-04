@@ -27,7 +27,8 @@ Other rules, all predeclared so the choice is visible in every summary:
   requests plus timeouts censored at the timeout value. A timeout that had already seen its
   first token keeps that measured TTFT (only its latency is censored); a timeout with no first
   token is censored at the timeout value for TTFT too. A percentile that falls in the censored
-  tail is a lower bound (``p99_is_censored_lower_bound``, ``ttft_p95_is_censored_lower_bound``,
+  tail is a lower bound (``e2e_is_censored_lower_bound`` for any reported end-to-end percentile
+  (p50, p95, p99) with ``p99_is_censored_lower_bound`` for p99 alone, ``ttft_p95_is_censored_lower_bound``,
   and ``ttft_is_censored_lower_bound`` for any reported TTFT percentile). The alternative,
   ``completed_only``, takes ``ok`` requests only. The name is echoed in the summary as
   ``percentile_population``.
@@ -41,6 +42,9 @@ Other rules, all predeclared so the choice is visible in every summary:
   exist, else the client's visible count. The client count is one per streamed delta, an estimate
   that undercounts under MTP, so each summary reports ``good_requests_without_usage`` and
   ``good_requests_token_estimated`` and adds a ``token_basis_note`` when either is non-zero.
+  The two counts are equal for every record the parser builds (no usage count means
+  ``usage_missing``). They differ only for a hand-built or legacy record that has a usage count
+  but is flagged ``usage_missing``: it is counted without usage, not as estimated.
 - **Level pass.** A level passes only if TTFT p95, e2e p99, success rate and goodput all
   meet the SLO. The ceiling is the highest contiguous pass; the best-cost point is the
   cheapest passing level and need not be contiguous.
@@ -196,7 +200,7 @@ class RequestRecord:
             success=bool(d.get("success")),
             shed=bool(d.get("shed")),
             itl_samples=list(d.get("itl_samples", [])),
-            outcome=str(d.get("outcome", "")),
+            outcome=str(d.get("outcome") or ""),  # null or missing: derive from the legacy fields
             ttft_reasoning_s=d.get("ttft_reasoning_s"),
             ttft_visible_s=d.get("ttft_visible_s"),
             inter_chunk_s=list(d.get("inter_chunk_s", [])),
@@ -403,6 +407,7 @@ def summarize(
     estimated = sum(1 for r in good if r.usage_completion_tokens is None)
     without_usage = sum(1 for r in good if r.usage_completion_tokens is None or r.usage_missing)
     ttft_flags = [_rank_is_censored(ttft_uncensored, ttft_censored, p) for p in (50, 95, 99)]
+    e2e_flag = any(_rank_is_censored(e2e_ok, censored, p) for p in (50, 95, 99))
 
     ttft_p95_s = percentile(ttfts, 95)
     e2e_p99_s = percentile(e2es, 99)
@@ -436,6 +441,7 @@ def summarize(
         "good_requests_token_estimated": estimated,
         "percentile_population": population,
         "p99_is_censored_lower_bound": _rank_is_censored(e2e_ok, censored, 99),
+        "e2e_is_censored_lower_bound": e2e_flag,
         "ttft_p95_is_censored_lower_bound": ttft_flags[1],
         "ttft_is_censored_lower_bound": any(ttft_flags),
         "ttft_p50_ms": _ms(percentile(ttfts, 50)),
