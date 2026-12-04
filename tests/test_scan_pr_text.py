@@ -136,3 +136,26 @@ def test_title_and_body_cannot_be_passed_on_the_command_line() -> None:
 def test_script_source_contains_neither_real_name() -> None:
     source = TOOL.read_text(encoding="utf-8")
     assert not any(text_matches(b, source) for b in BANNED)
+
+
+def _event(tmp_path: Path, title: str, body: str | None) -> dict[str, str]:
+    import json
+
+    path = tmp_path / "event.json"
+    path.write_text(json.dumps({"pull_request": {"title": title, "body": body}}), encoding="utf-8")
+    return {"GITHUB_EVENT_PATH": str(path), "SCRUB_EXTRA_SENTINEL": "sentinelprobe"}
+
+
+def test_main_reads_title_and_body_from_the_event_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CI passes PR text through the event payload, not env: (runner logs echo env: values)."""
+    assert sp.main([], environ=_event(tmp_path, "Add CI", "body")) == 0
+    assert sp.main([], environ=_event(tmp_path, f"x {PLANT}", "body")) == 1
+    assert "title" in capsys.readouterr().out
+    assert sp.main([], environ=_event(tmp_path, "t", f"see {PLANT}")) == 1
+    assert sp.main([], environ=_event(tmp_path, "t", None)) == 0
+
+
+def test_main_unreadable_event_file_is_an_operational_error(tmp_path: Path) -> None:
+    assert sp.main([], environ={"GITHUB_EVENT_PATH": str(tmp_path / "absent.json")}) == 2

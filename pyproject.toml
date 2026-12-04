@@ -39,6 +39,7 @@ dev = [
   "coverage[toml]>=7.6,<8.0",
   "hypothesis>=6.100,<7.0",
   "types-PyYAML>=6.0,<7.0",
+  "tomli>=2.0; python_version<'3.11'",
 ]
 
 [tool.setuptools]
@@ -50,6 +51,13 @@ packages = ["gateway", "harness", "analysis"]
 pythonpath = [".", "tools"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = ["integration: runs an external tool (for example real mypy) on a tiny temp project"]
+
+# The single definition of what coverage measures. pytest, CI, the Makefile and
+# tools/coverage_ratchet.py all use a plain `--cov`; tests/test_scope_config.py checks that every
+# top-level directory with tracked Python is listed here (except tests) and in mypy `files`.
+[tool.coverage.run]
+source = ["gateway", "harness", "analysis", "engine", "tools"]
 
 [tool.ruff]
 line-length = 100
@@ -108,15 +116,14 @@ known-first-party = ["gateway", "harness", "analysis"]
 # numpy 2.x stubs use `type` statements, which mypy rejects with python_version below 3.12.
 # CI type-checks on 3.12; the runtime floor stays 3.10 (requires-python).
 python_version = "3.12"
-files = ["gateway", "harness", "analysis", "tools", "tests"]
+files = ["gateway", "harness", "analysis", "engine", "tools", "tests"]
 mypy_path = ["tools"]
 exclude = ["^\\.venv/", "^build/"]
 ignore_missing_imports = true
 show_error_codes = true
 no_error_summary = true
 warn_unused_configs = true
-
-# New modules are strict from their first commit; legacy modules are held by tools/mypy_ratchet.py.
-[[tool.mypy.overrides]]
-module = ["guard_names", "mypy_ratchet", "coverage_ratchet", "scan_pr_text", "check_review_record"]
+# Strict everywhere. A per-module override with `strict = true` would apply globally in mypy 1.20,
+# so the setting lives here. Legacy modules keep their existing errors, held by
+# tools/mypy_ratchet.py; a module absent from .mypy-baseline.json may have none.
 strict = true

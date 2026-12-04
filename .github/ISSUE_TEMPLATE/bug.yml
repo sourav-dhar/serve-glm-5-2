@@ -1,7 +1,7 @@
 name: Bug
 description: Something is wrong. Every bug gets a regression test or fixture.
 title: "Bug: "
-labels: [bug]
+labels: ["bug"]
 body:
   - type: textarea
     id: reproduction

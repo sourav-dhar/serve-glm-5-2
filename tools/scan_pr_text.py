@@ -3,16 +3,18 @@
 Checks the PR title, the PR body and every commit message in a range, using the
 digest-based matcher in guard_names (the names themselves never appear here).
 
-The title and body are read from the environment (`PR_TITLE`, `PR_BODY`), never
-from the command line, because they are attacker-controlled text: a workflow
-passes them through `env:`, not by interpolating them into a shell command.
+The title and body are never taken from the command line, because they are
+attacker-controlled text. In CI they are read from the event payload file
+(`$GITHUB_EVENT_PATH`): the runner prints `env:` values into the job log, so a
+workflow must not pass them through `env:` either. The `PR_TITLE` / `PR_BODY`
+environment variables remain as the local and test fallback and win when set.
 `SCRUB_EXTRA_SENTINEL`, if set, is one more banned plain string (CI proof runs).
 
 The report names only the source (title, body, commit <short sha>) and the label
 of the banned name. It never prints the matched text or any part of it.
 
 Usage:
-    PR_TITLE=... PR_BODY=... uv run python tools/scan_pr_text.py [--range BASE..HEAD]
+    [PR_TITLE=... PR_BODY=...] uv run python tools/scan_pr_text.py [--range BASE..HEAD]
 
 Exit status: 0 clean, 1 a banned name was found, 2 the scan itself failed.
 """
@@ -27,6 +29,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from guard_names import BANNED, Banned, banned_with_env_sentinel, text_matches
+from pr_event import pr_text
 
 Commit = tuple[str, str]  # (full sha, message)
 SHORT_SHA = 7
@@ -81,11 +84,13 @@ def main(
     try:
         banned = banned_with_env_sentinel(BANNED, env)
         commits = commit_messages(args.rev_range, cwd) if args.rev_range else []
+        title = pr_text(env, "PR_TITLE", "title")
+        body = pr_text(env, "PR_BODY", "body")
     except (RuntimeError, ValueError) as exc:
         print(f"scan failed: {exc}")
         return 2
 
-    hits = scan(env.get("PR_TITLE", ""), env.get("PR_BODY", ""), commits, banned)
+    hits = scan(title, body, commits, banned)
     for hit in hits:
         print(f"FAIL {hit}")
     if hits:

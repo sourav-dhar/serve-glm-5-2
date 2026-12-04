@@ -82,6 +82,7 @@ Continuity must live in the repo, because the user works on both a Mac and a Win
 - **When.** A PR is **major** if it touches:
   - `harness/protocol.py`, `harness/metrics.py`, `analysis/**`, `modal_app/**`, `engine/config.py` or `studies/**`;
   - any public surface (README, website, deck, book);
+  - the CI gates and what they run on: `.github/**`, `tools/**`, `.coverage-floors.json`, `.mypy-baseline.json`, `.gitleaks.toml`, `.lychee.toml`, `Dockerfile`, `docker-compose.yml` (a PR is judged by its own copy of these, so it must not change them unreviewed);
   - or adds a dependency.
   - A path labeler applies the `major` label.
 - **Who.** Major PRs need a review from a **fresh Opus subagent at extra-high effort** (`model: "opus"`, `effort: "xhigh"`). Give it the diff and the spec, not our conclusions. Also run `/code-review`.

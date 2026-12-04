@@ -32,6 +32,15 @@ REQUIRED_GLOBS = [
     "pyproject.toml",
     "requirements.txt",
     "uv.lock",
+    # The CI gates and what they run on: a PR must not be able to change them unreviewed.
+    ".github/**",
+    "tools/**",
+    ".coverage-floors.json",
+    ".mypy-baseline.json",
+    ".gitleaks.toml",
+    ".lychee.toml",
+    "Dockerfile",
+    "docker-compose.yml",
 ]
 DECK_PREFIXES = ("deck/", "slides/")
 

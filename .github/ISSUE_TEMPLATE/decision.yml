@@ -1,7 +1,7 @@
 name: Decision
 description: Record a decision that has to be taken (proxy choice, best k, eager vs graphs, and so on).
 title: "Decision: "
-labels: []
+labels: ["decision"]
 body:
   - type: textarea
     id: question

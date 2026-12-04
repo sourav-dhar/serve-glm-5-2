@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import check_review_record as crr
 import pytest
 
@@ -65,8 +68,9 @@ def test_too_short_text_fails() -> None:
 
 
 def test_exactly_forty_characters_passes_and_thirty_nine_fails() -> None:
-    assert crr.check(body("a" * 40), MAJOR) == []
-    assert len(crr.check(body("a" * 39), MAJOR)) == 1
+    lead = "Opus xhigh "  # the model and effort words count toward the 40 characters too
+    assert crr.check(body(lead + "a" * 31), MAJOR) == []
+    assert len(crr.check(body(lead + "a" * 30), MAJOR)) == 1
 
 
 def test_whitespace_does_not_count() -> None:
@@ -196,3 +200,116 @@ def test_heading_inside_a_code_fence_is_not_a_section() -> None:
 def test_a_real_section_after_a_fence_still_counts() -> None:
     text = f"```\n# not a heading\n```\n\n## Independent review\n\n{FILLED}\n"
     assert crr.check(text, MAJOR) == []
+
+
+def _event(tmp_path: Path, pr_body: str | None) -> dict[str, str]:
+    path = tmp_path / "event.json"
+    path.write_text(json.dumps({"pull_request": {"title": "t", "body": pr_body}}), encoding="utf-8")
+    return {"GITHUB_EVENT_PATH": str(path), "PR_LABELS": "major"}
+
+
+def test_main_reads_the_body_from_the_event_file(tmp_path: Path) -> None:
+    """CI passes the PR body through the event payload, not env: (runner logs echo env: values)."""
+    assert crr.main([], environ=_event(tmp_path, body(FILLED))) == 0
+    assert crr.main([], environ=_event(tmp_path, body(""))) == 1
+    assert crr.main([], environ=_event(tmp_path, None)) == 1  # null body = no section
+
+
+def test_main_unreadable_event_file_is_an_operational_error(tmp_path: Path) -> None:
+    env = {"GITHUB_EVENT_PATH": str(tmp_path / "absent.json"), "PR_LABELS": "major"}
+    assert crr.main([], environ=env) == 2
+
+
+# --- the record must name the reviewer model and effort -----------------------------------------
+
+
+def test_a_pending_note_is_rejected_even_though_it_is_long_enough() -> None:
+    """Review finding: 'Pending: ... will update.' passed the length rule."""
+    pending = "Pending: independent review not yet run; will update."
+    assert len(crr.check(body(pending), MAJOR)) == 1
+
+
+def test_a_filled_record_without_the_model_is_rejected() -> None:
+    text = "Two findings, both fixed in 3f9a1c2; one declined with a reason (xhigh effort)."
+    problems = crr.check(body(text), MAJOR)
+    assert len(problems) == 1 and "model" in problems[0].lower()
+
+
+def test_a_filled_record_without_the_effort_is_rejected() -> None:
+    text = "Fresh Opus subagent found two issues, both fixed in 3f9a1c2; one declined."
+    problems = crr.check(body(text), MAJOR)
+    assert len(problems) == 1 and "effort" in problems[0].lower()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Reviewer: OPUS, extra-high effort. Two findings fixed in 3f9a1c2.",
+        "Reviewer: opus at extra high effort. Two findings fixed in 3f9a1c2.",
+        "Reviewer: Opus at XHigh effort. Two findings fixed in 3f9a1c2.",
+        "Reviewer: Opus (xhigh). Two findings fixed in 3f9a1c2, one declined.",
+    ],
+)
+def test_model_and_effort_wording_variants_pass(text: str) -> None:
+    assert crr.check(body(text), MAJOR) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Reviewer: Opuses at xhigh effort. Two findings fixed in 3f9a1c2, one declined.",
+        "Reviewer: Opus at superxhigh effort. Two findings fixed in 3f9a1c2, one declined.",
+    ],
+)
+def test_model_and_effort_must_be_whole_words(text: str) -> None:
+    assert len(crr.check(body(text), MAJOR)) == 1
+
+
+def test_model_and_effort_in_a_comment_do_not_count() -> None:
+    text = "<!-- Opus xhigh -->\nTwo findings, both fixed in 3f9a1c2; one declined with a reason."
+    assert len(crr.check(body(text), MAJOR)) == 1
+
+
+def test_non_major_prs_need_no_model_or_effort() -> None:
+    assert crr.check(body("Pending: not yet run."), []) == []
+
+
+# --- code fences and unclosed comments follow GitHub's rendering ---------------------------------
+
+
+def test_a_longer_fence_is_not_closed_by_a_shorter_one() -> None:
+    """Review finding: a ``` line inside a four-backtick fence closed it."""
+    fake = f"````\n```\n# Independent review\n{FILLED}\n````"
+    assert crr.check(f"{fake}\n\n## Independent review\n\n", MAJOR)
+
+
+def test_a_fence_is_closed_by_a_run_at_least_as_long() -> None:
+    text = f"```\n# not a heading\n`````\n\n## Independent review\n\n{FILLED}\n"
+    assert crr.check(text, MAJOR) == []
+
+
+def test_a_tilde_fence_is_not_closed_by_backticks_and_vice_versa() -> None:
+    for opener, other in (("~~~", "```"), ("```", "~~~")):
+        fake = f"{opener}\n{other}\n# Independent review\n{FILLED}\n{opener}"
+        assert crr.check(f"{fake}\n\n## Independent review\n\n", MAJOR)
+
+
+def test_a_closing_fence_cannot_carry_text() -> None:
+    fake = f"```\n``` not a closer\n# Independent review\n{FILLED}\n```"
+    assert crr.check(f"{fake}\n\n## Independent review\n\n", MAJOR)
+
+
+def test_an_inline_code_line_is_not_a_fence() -> None:
+    text = f"``` inline ``` code\n\n## Independent review\n\n{FILLED}\n"
+    assert crr.check(text, MAJOR) == []
+
+
+def test_an_unclosed_html_comment_hides_the_rest_of_the_body() -> None:
+    """Review finding: GitHub hides everything after an unclosed '<!--'; the check showed it."""
+    text = f"## Independent review\n\n<!-- TODO fill in\n\n{FILLED}\n"
+    assert len(crr.check(text, MAJOR)) == 1
+
+
+def test_a_heading_after_an_unclosed_comment_is_hidden() -> None:
+    text = f"## Limitations\n\n<!-- oops\n\n## Independent review\n\n{FILLED}\n"
+    assert len(crr.check(text, MAJOR)) == 1

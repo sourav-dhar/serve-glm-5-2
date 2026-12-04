@@ -23,3 +23,13 @@ major:
           - pyproject.toml
           - requirements.txt
           - uv.lock
+          # The CI gates and what they run on. A PR that changes them is judged by its own
+          # copy of them, so it needs an independent review (owner decision, WP-02 review).
+          - .github/**
+          - tools/**
+          - .coverage-floors.json
+          - .mypy-baseline.json
+          - .gitleaks.toml
+          - .lychee.toml
+          - Dockerfile
+          - docker-compose.yml

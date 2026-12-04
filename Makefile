@@ -87,13 +87,13 @@ lint: ## Ruff lint and format check (the `ruff` CI job).
 	uv run ruff format --check .
 
 .PHONY: typecheck
-typecheck: ## mypy ratchet and strict check of tools/ (the `mypy` CI job).
+typecheck: ## mypy ratchet and strict check of tools/ (the `mypy` CI job; add --against origin/main on a PR).
 	uv run python tools/mypy_ratchet.py
 	uv run mypy --strict tools
 
 .PHONY: cov
 cov: ## Tests with coverage, then the per-package floors (the `pytest` CI job).
-	uv run python -m pytest -q --cov=gateway --cov=harness --cov=analysis --cov=tools --cov-report=json --cov-report=xml
+	uv run python -m pytest -q --cov --cov-report=json --cov-report=xml
 	uv run python tools/coverage_ratchet.py
 
 .PHONY: diff-cover

@@ -3,8 +3,10 @@
 # whenever the body is edited or a label changes.
 #
 # The `label` job applies the path labeler first, so a PR that touches a major path
-# cannot slip through before the label exists. PR text and labels reach the script
-# through env: only; trigger is pull_request, token is read-only for the check job.
+# cannot slip through before the label exists. The PR body is read from the event payload file
+# ($GITHUB_EVENT_PATH), never from env: (the runner prints env: values into the public job log).
+# The labels reach the script through env:. Trigger is pull_request, token is read-only for the
+# check job.
 name: review-record
 
 on:
@@ -19,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UV_FROZEN: "1"
+  UV_LOCKED: "1"
 
 jobs:
   label:
@@ -39,10 +41,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PR_BODY: ${{ github.event.pull_request.body }}
       PR_LABELS: ${{ needs.label.outputs.all_labels }}
       LABEL_RESULT: ${{ needs.label.result }}
     steps:
+      - name: Fail closed if labelling did not succeed
+        run: |
+          if [ "$LABEL_RESULT" != "success" ]; then
+            echo "The labeler job ended as '$LABEL_RESULT'; the PR's labels cannot be trusted, so this check fails." >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -54,11 +61,5 @@ jobs:
           cache-dependency-glob: uv.lock
       - name: Install
         run: uv sync --extra dev --extra gateway --extra harness
-      - name: Fail closed if labelling did not succeed
-        run: |
-          if [ "$LABEL_RESULT" != "success" ]; then
-            echo "The labeler job ended as '$LABEL_RESULT'; the PR's labels cannot be trusted, so this check fails." >&2
-            exit 1
-          fi
       - name: Check the Independent review section
         run: uv run --no-sync python tools/check_review_record.py

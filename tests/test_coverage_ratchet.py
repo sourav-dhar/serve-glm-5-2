@@ -8,6 +8,7 @@ from typing import Any
 
 import coverage_ratchet as cr
 import pytest
+from test_base_ref import git
 
 
 def _file(covered: int, total: int, **branches: int) -> dict[str, Any]:
@@ -130,3 +131,109 @@ def test_main_update_does_not_write_when_below_a_floor(tmp_path: Path) -> None:
     args = _write(tmp_path, {"gateway": 99.0})
     assert cr.main([*args, "--update"]) == 1
     assert cr.read_floors(tmp_path / "floors.json") == {"gateway": 99.0}
+
+
+def test_coverage_sources_are_read_from_a_pyproject_file(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text('[tool.coverage.run]\nsource = ["a", "b"]\n', encoding="utf-8")
+    assert cr.coverage_sources(pyproject) == ("a", "b")
+
+
+@pytest.mark.parametrize(
+    "text", ["", "[tool.coverage.run]\n", "[tool.coverage.run]\nsource = []\n"]
+)
+def test_coverage_sources_missing_or_empty_is_an_error(tmp_path: Path, text: str) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError):
+        cr.coverage_sources(pyproject)
+
+
+def test_packages_come_from_the_repository_coverage_config() -> None:
+    assert cr.coverage_sources(cr.ROOT / "pyproject.toml") == cr.PACKAGES
+    assert "engine" in cr.PACKAGES
+
+
+# --- --against <ref>: the PR may not lower a floor in the floors file ----------------------
+
+
+def test_against_allows_equal_and_higher_floors_and_new_packages() -> None:
+    assert cr.compare_to_base({"gateway": 80.0}, {"gateway": 80.0}) == []
+    assert cr.compare_to_base({"gateway": 80.0}, {"gateway": 85.0, "engine": 0.0}) == []
+
+
+def test_against_rejects_a_lowered_floor_and_names_the_package() -> None:
+    problems = cr.compare_to_base(
+        {"gateway": 80.0, "harness": 28.9}, {"gateway": 70.0, "harness": 28.9}
+    )
+    assert len(problems) == 1 and "gateway" in problems[0] and "70" in problems[0]
+
+
+def test_against_rejects_a_dropped_package_floor() -> None:
+    problems = cr.compare_to_base({"gateway": 80.0, "harness": 28.9}, {"gateway": 80.0})
+    assert len(problems) == 1 and "harness" in problems[0]
+
+
+def _commit(repo: Path, floors: dict[str, float]) -> Path:
+    path = repo / ".coverage-floors.json"
+    cr.write_floors(path, floors)
+    git(repo, "add", ".coverage-floors.json")
+    git(repo, "commit", "-q", "-m", "floors")
+    return path
+
+
+def test_main_against_fails_on_a_lowered_floor_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    path = _commit(tmp_path, {"gateway": 80.0})
+    cr.write_floors(path, {"gateway": 10.0})
+    assert cr.main(["--floors", str(path), "--against", "main"]) == 1
+    assert "gateway" in capsys.readouterr().out
+
+
+def test_main_against_passes_when_floors_only_rise(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    path = _commit(tmp_path, {"gateway": 80.0})
+    cr.write_floors(path, {"gateway": 81.0, "engine": 0.0})
+    assert cr.main(["--floors", str(path), "--against", "main"]) == 0
+
+
+def test_main_against_skips_when_the_base_has_no_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "x.txt").write_text("x", encoding="utf-8")
+    git(tmp_path, "add", "x.txt")
+    git(tmp_path, "commit", "-q", "-m", "empty")
+    path = tmp_path / ".coverage-floors.json"
+    cr.write_floors(path, {"gateway": 1.0})
+    assert cr.main(["--floors", str(path), "--against", "main"]) == 0
+    assert "no base file, skipped" in capsys.readouterr().out
+
+
+def test_main_against_needs_no_coverage_report(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    path = _commit(tmp_path, {"gateway": 80.0})
+    missing = tmp_path / "absent.json"
+    assert cr.main(["--floors", str(path), "--coverage", str(missing), "--against", "main"]) == 0
+
+
+def test_main_against_an_unknown_ref_or_a_corrupt_base_file_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    path = _commit(tmp_path, {"gateway": 80.0})
+    assert cr.main(["--floors", str(path), "--against", "nope"]) == 1
+    assert "cannot compare" in capsys.readouterr().out
+    path.write_text('{"gateway": "high"}', encoding="utf-8")
+    git(tmp_path, "commit", "-q", "-am", "corrupt")
+    cr.write_floors(path, {"gateway": 80.0})
+    assert cr.main(["--floors", str(path), "--against", "HEAD"]) == 1
+
+
+def test_main_against_a_corrupt_head_file_fails(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    path = _commit(tmp_path, {"gateway": 80.0})
+    path.write_text("not json", encoding="utf-8")
+    assert cr.main(["--floors", str(path), "--against", "main"]) == 1

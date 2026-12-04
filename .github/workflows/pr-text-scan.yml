@@ -3,9 +3,10 @@
 # run when the title or body is edited, which would be wasteful for the whole ci.yml.
 # The job name is the branch-protection context: pr-text-scan.
 #
-# Script-injection hygiene: PR title and body are attacker-controlled text. They reach
-# the script only through env: and are never interpolated into a run: block. The
-# trigger is pull_request (not pull_request_target) and the token is read-only.
+# Script-injection and log hygiene: PR title and body are attacker-controlled text and must
+# not appear in env: either (the runner prints env: values into the public job log). The script
+# reads them from the event payload file ($GITHUB_EVENT_PATH). They are never interpolated into
+# a run: block. The trigger is pull_request (not pull_request_target) and the token is read-only.
 name: pr-text-scan
 
 on:
@@ -20,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UV_FROZEN: "1"
+  UV_LOCKED: "1"
 
 jobs:
   pr-text-scan:
@@ -28,8 +29,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PR_TITLE: ${{ github.event.pull_request.title }}
-      PR_BODY: ${{ github.event.pull_request.body }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       # Set the repo variable SCRUB_EXTRA_SENTINEL only for a gate-proof run (see

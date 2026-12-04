@@ -7,6 +7,7 @@ from pathlib import Path
 
 import mypy_ratchet as mr
 import pytest
+from test_base_ref import git
 
 OUTPUT = """\
 gateway/fallback.py:132: error: Argument 1 has incompatible type  [arg-type]
@@ -164,3 +165,120 @@ def test_error_lines_without_a_line_number_are_counted() -> None:
         "tests/foo.py:3: error: Incompatible types in assignment\n"
     )
     assert mr.parse_mypy_output(text) == {"tests/foo.py": 2}
+
+
+# --- --against <ref>: the PR may not loosen the baseline file ------------------------------
+
+
+def test_against_allows_equal_and_lower_counts_and_vanished_modules() -> None:
+    base = {"a.py": 3, "b.py": 1}
+    assert mr.compare_to_base(base, {"a.py": 3, "b.py": 1}) == []
+    assert mr.compare_to_base(base, {"a.py": 1}) == []
+    assert mr.compare_to_base(base, {}) == []
+
+
+def test_against_rejects_a_raised_count() -> None:
+    problems = mr.compare_to_base({"a.py": 1}, {"a.py": 2})
+    assert (
+        len(problems) == 1 and "a.py" in problems[0] and "1" in problems[0] and "2" in problems[0]
+    )
+
+
+def test_against_rejects_a_module_added_with_errors_but_accepts_a_zero_entry() -> None:
+    problems = mr.compare_to_base({"a.py": 1}, {"a.py": 1, "new.py": 4})
+    assert len(problems) == 1 and "new.py" in problems[0]
+    assert mr.compare_to_base({"a.py": 1}, {"a.py": 1, "new.py": 0}) == []
+
+
+def _commit(repo: Path, baseline: dict[str, int]) -> None:
+    mr.write_baseline(repo / ".mypy-baseline.json", baseline)
+    git(repo, "add", ".mypy-baseline.json")
+    git(repo, "commit", "-q", "-m", "baseline")
+
+
+def _init(repo: Path) -> None:
+    git(repo, "init", "-q", "-b", "main")
+
+
+def test_main_against_fails_when_head_raised_the_baseline_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _init(tmp_path)
+    _commit(tmp_path, {"a.py": 1})
+    mr.write_baseline(tmp_path / ".mypy-baseline.json", {"a.py": 2, "n.py": 3})
+    rc = mr.main(["--baseline", str(tmp_path / ".mypy-baseline.json"), "--against", "main"])
+    out = capsys.readouterr().out
+    assert rc == 1 and "a.py" in out and "n.py" in out
+
+
+def test_main_against_passes_when_head_only_lowers_it(tmp_path: Path) -> None:
+    _init(tmp_path)
+    _commit(tmp_path, {"a.py": 2, "b.py": 1})
+    mr.write_baseline(tmp_path / ".mypy-baseline.json", {"a.py": 1})
+    assert mr.main(["--baseline", str(tmp_path / ".mypy-baseline.json"), "--against", "main"]) == 0
+
+
+def test_main_against_skips_when_the_base_has_no_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _init(tmp_path)
+    (tmp_path / "other.txt").write_text("x", encoding="utf-8")
+    git(tmp_path, "add", "other.txt")
+    git(tmp_path, "commit", "-q", "-m", "no baseline yet")
+    mr.write_baseline(tmp_path / ".mypy-baseline.json", {"a.py": 5})
+    rc = mr.main(["--baseline", str(tmp_path / ".mypy-baseline.json"), "--against", "main"])
+    assert rc == 0 and "no base file, skipped" in capsys.readouterr().out
+
+
+def test_main_against_an_unknown_ref_fails(tmp_path: Path) -> None:
+    _init(tmp_path)
+    _commit(tmp_path, {"a.py": 1})
+    assert mr.main(["--baseline", str(tmp_path / ".mypy-baseline.json"), "--against", "zz"]) == 1
+
+
+def test_main_against_does_not_run_mypy(tmp_path: Path) -> None:
+    _init(tmp_path)
+    _commit(tmp_path, {"a.py": 1})
+
+    def boom(root: Path) -> tuple[str, int]:
+        raise AssertionError("mypy must not run for --against")
+
+    assert (
+        mr.main(
+            ["--baseline", str(tmp_path / ".mypy-baseline.json"), "--against", "main"],
+            run_mypy=boom,
+        )
+        == 0
+    )
+
+
+@pytest.mark.integration
+def test_run_mypy_against_real_mypy_output_on_a_tiny_project(tmp_path: Path) -> None:
+    """The parser is only as good as the output it meets: run the real mypy once."""
+    pytest.importorskip("mypy")
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.mypy]\nfiles = ["pkg"]\nshow_error_codes = true\nno_error_summary = true\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "pkg" / "mod.py").write_text('x: int = "not an int"\n', encoding="utf-8")
+    (tmp_path / "pkg" / "clean.py").write_text("y: int = 1\n", encoding="utf-8")
+
+    output, code = mr.run_mypy(tmp_path)
+
+    assert code == 1
+    assert mr.parse_mypy_output(output) == {"pkg/mod.py": 1}
+
+
+def test_main_against_a_corrupt_base_or_head_file_fails(tmp_path: Path) -> None:
+    _init(tmp_path)
+    path = tmp_path / ".mypy-baseline.json"
+    path.write_text('{"a.py": "three"}', encoding="utf-8")
+    git(tmp_path, "add", ".mypy-baseline.json")
+    git(tmp_path, "commit", "-q", "-m", "corrupt base")
+    mr.write_baseline(path, {"a.py": 1})
+    assert mr.main(["--baseline", str(path), "--against", "HEAD"]) == 1
+    _commit(tmp_path, {"a.py": 1})
+    path.write_text("not json", encoding="utf-8")
+    assert mr.main(["--baseline", str(path), "--against", "HEAD"]) == 1

@@ -38,6 +38,7 @@ and not our conclusions, plus /code-review. Record here:
   - each finding;
   - how each finding was resolved (fixed in <commit>, or declined with a reason).
 Replace this comment with that record. The review-record check fails on an empty section,
-this comment alone, or a bare TODO.
+this comment alone, a bare TODO, a "pending, will update" note, or a record that does not name
+the reviewer model ("Opus") and effort ("xhigh" or "extra-high").
 For a PR that is not major, write: not required (not a major PR)
 -->

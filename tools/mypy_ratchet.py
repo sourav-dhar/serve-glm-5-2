@@ -9,9 +9,15 @@ per file and compares them with `.mypy-baseline.json`:
 
 Usage:
     uv run python tools/mypy_ratchet.py [--baseline PATH] [--update [--force]]
+    uv run python tools/mypy_ratchet.py --against origin/main
 
 `--update` rewrites the baseline but refuses to raise a count or to add a module
 with errors, unless `--force` is given.
+
+`--against <ref>` is a separate check of the baseline *file*: a PR must not loosen it.
+It reads the same file at the git ref (`git show <ref>:<path>`) and fails if any count is
+above the ref's, or a module with errors appears that the ref did not list. It does not run
+mypy. If the file does not exist at the ref (the PR that introduces it) the check is skipped.
 """
 
 from __future__ import annotations
@@ -23,6 +29,8 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+
+from base_ref import show_at_ref
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASELINE = ROOT / ".mypy-baseline.json"
@@ -70,6 +78,21 @@ def compare(baseline: Baseline, current: Baseline) -> list[str]:
     return problems
 
 
+def compare_to_base(base: Baseline, head: Baseline) -> list[str]:
+    """Ways the head baseline file is looser than the base one (empty list: not looser)."""
+    problems: list[str] = []
+    for module, count in sorted(head.items()):
+        if module in base:
+            if count > base[module]:
+                problems.append(f"{module}: baseline raised from {base[module]} to {count}")
+        elif count > 0:
+            problems.append(
+                f"{module}: added to the baseline with {count} error(s); it is not in the base "
+                "baseline (new modules must be clean)"
+            )
+    return problems
+
+
 def improvements(baseline: Baseline, current: Baseline) -> list[str]:
     """Modules whose count fell (including to zero), as 'module: old -> new'."""
     return [
@@ -93,12 +116,16 @@ def updated_baseline(
 
 
 def read_baseline(path: Path) -> Baseline:
-    data = json.loads(path.read_text(encoding="utf-8"))
+    return parse_baseline(path.read_text(encoding="utf-8"), str(path))
+
+
+def parse_baseline(text: str, name: str) -> Baseline:
+    data = json.loads(text)
     if not isinstance(data, dict) or not all(
         isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0
         for k, v in data.items()
     ):
-        raise ValueError(f"{path} must be a JSON object mapping file paths to error counts")
+        raise ValueError(f"{name} must be a JSON object mapping file paths to error counts")
     return {str(k): int(v) for k, v in data.items()}
 
 
@@ -119,6 +146,28 @@ def run_mypy(root: Path) -> tuple[str, int]:
     return proc.stdout + proc.stderr, proc.returncode
 
 
+def check_against(path: Path, ref: str) -> int:
+    """Fail if the baseline file at `path` is looser than the same file at git ref `ref`."""
+    try:
+        text = show_at_ref(ref, path)
+        if text is None:
+            print(f"no base file, skipped: {path.name} does not exist at {ref}")
+            return 0
+        base = parse_baseline(text, f"{path.name} at {ref}")
+        head = read_baseline(path)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"cannot compare the baseline with {ref}: {exc}")
+        return 1
+    problems = compare_to_base(base, head)
+    for p in problems:
+        print(f"FAIL {p}")
+    if problems:
+        print(f"{path.name} may only get stricter than at {ref}; fix the code instead.")
+        return 1
+    print(f"{path.name} is not looser than at {ref}")
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     run_mypy: RunMypy = run_mypy,
@@ -128,7 +177,15 @@ def main(
     parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
     parser.add_argument("--update", action="store_true", help="record lower counts")
     parser.add_argument("--force", action="store_true", help="with --update: allow raising")
+    parser.add_argument(
+        "--against",
+        metavar="REF",
+        help="only check that the baseline file is not looser than at this git ref",
+    )
     args = parser.parse_args(argv)
+
+    if args.against:
+        return check_against(args.baseline, args.against)
 
     output, code = run_mypy(root)
     current = parse_mypy_output(output)

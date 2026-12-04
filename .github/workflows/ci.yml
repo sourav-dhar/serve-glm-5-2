@@ -25,8 +25,9 @@ concurrency:
 env:
   # Dummy key for the local mock stack and tests. Not a secret; never a repo secret.
   TARGET_API_KEY: sk-local
-  # CI resolves exactly what uv.lock says; a stale lock fails the job instead of drifting.
-  UV_FROZEN: "1"
+  # CI resolves exactly what uv.lock says and fails if pyproject.toml and uv.lock disagree
+  # (UV_LOCKED checks the lock is up to date; UV_FROZEN would silently use a stale one).
+  UV_LOCKED: "1"
   UV_PYTHON_DOWNLOADS: automatic
 
 jobs:
@@ -58,6 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # origin/main for the baseline-not-loosened check
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -69,6 +71,11 @@ jobs:
         run: uv sync --extra dev --extra gateway --extra harness
       - name: mypy ratchet
         run: uv run --no-sync python tools/mypy_ratchet.py
+      # The PR must not loosen .mypy-baseline.json itself. Pull requests only: on a push to main
+      # the base is the commit itself.
+      - name: Baseline not loosened vs main
+        if: github.event_name == 'pull_request'
+        run: uv run --no-sync python tools/mypy_ratchet.py --against origin/main
 
   # Required check. Python 3.12 only, so the check name stays "pytest" (a matrix would
   # name the checks "pytest (3.12)" and break the branch-protection context).
@@ -79,6 +86,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # origin/main for the floors-not-lowered check
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -91,18 +99,20 @@ jobs:
       - name: Tests with coverage
         run: >
           uv run --no-sync python -m pytest -q
-          --cov=gateway --cov=harness --cov=analysis --cov=tools
-          --cov-report=json --cov-report=xml
+          --cov --cov-report=json --cov-report=xml
       - name: Per-package coverage floors
         run: uv run --no-sync python tools/coverage_ratchet.py
+      # The PR must not lower .coverage-floors.json itself. Pull requests only.
+      - name: Floors not lowered vs main
+        if: github.event_name == 'pull_request'
+        run: uv run --no-sync python tools/coverage_ratchet.py --against origin/main
 
-  # Not a required check: the floor in pyproject.toml is Python 3.10. Informational
-  # until it has proven stable; then it can be added to the protection payload.
+  # Not a required check: the floor in pyproject.toml is Python 3.10. A red run is
+  # informational only; it can be added to the protection payload once it has proven stable.
   pytest-py310:
     name: pytest-py310
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -142,8 +152,7 @@ jobs:
       - name: Tests with coverage
         run: >
           uv run --no-sync python -m pytest -q
-          --cov=gateway --cov=harness --cov=analysis --cov=tools
-          --cov-report=json --cov-report=xml
+          --cov --cov-report=json --cov-report=xml
       - name: Changed-line coverage
         run: uv run --no-sync diff-cover coverage.xml --compare-branch=origin/main --fail-under=90
 
@@ -337,13 +346,12 @@ jobs:
           "import sys, yaml; list(yaml.safe_load_all(open(sys.argv[1], encoding='utf-8'))); print('ok', sys.argv[1])"
           deploy/ray-serve/serve_config.yaml
 
-  # Not required yet: external hosts are flaky. It becomes required after a stable week.
-  # The job is allowed to fail without failing the workflow.
+  # Not required yet: external hosts are flaky, so a red run is informational only.
+  # It becomes required after a stable week.
   link-check:
     name: link-check
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
